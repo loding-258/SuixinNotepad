@@ -32,10 +32,11 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
   - `AppSettings` / `SessionState`：设置和会话，存于 `%LOCALAPPDATA%\SuixinNotepad`（经 `Environment.GetFolderPath` 取得，设置 `LOCALAPPDATA` 环境变量不能改变它，手工测试会用到真实数据）。新增字段的默认值写在 `[OnDeserializing]` 方法里，旧文件缺字段时才能拿到正确默认值；会话中的 `Kind` 取代旧版本的 `Untitled`：旧文件只有 `Untitled` 时由它推出 `Kind`，新文件不再写出 `Untitled`。`[OnDeserialized]` 校验字段，null、空字体名、无效字号等抛 `SerializationException`，由 `JsonFile.LoadOrDefault` 按损坏处理（改名留档、用默认内容）。读文件本身出错（被占用、无权限）时 `Program` 提示后退出，不用默认内容覆盖。
   - `UpdateService`：读取 `latest.json`（https 网址或文件夹），比较版本，下载并校验 SHA-256。SHA-256 与安装包同源，所以不接受 http；文件夹清单中的安装包只能是同一文件夹中的文件名；四段版本号视为无效。所有失败都包装成 `UpdateException`，消息可直接展示。`Check` 先用 `ValidateSource` 校验地址。默认更新地址 `AppSettings.DefaultUpdateSource` 指向 GitHub 最新发布的下载目录（`releases/latest/download/`），每个发布都要同时上传安装包和 `latest.json`。设置中的 `UpdateSource` 只用于自行架设的地址，为空时用默认地址（`EffectiveUpdateSource`），界面上只有“自动检查更新”（`AutoCheckUpdates`）开关。早期版本把空地址或 GitHub 地址（含账号改名前的 `FormerUpdateSource`）写进了设置文件，读入时 GitHub 地址清空，空地址不再表示不检查；GitHub 的跳转由 `WebClient` 自动跟随，自动检查失败时不提示。
   - `DefaultApp`：.txt 默认打开程序。Windows 不允许程序直接改默认程序，只能用 `SHOpenWithDialog` 弹出系统对话框由用户确认；对话框关闭时总返回成功，结果用 `AssocQueryString` 重新查询。安装包用 `--choose-default-txt` 参数调用它。
-  - `SingleInstance`：互斥体加命名管道，第二个进程把文件路径转交给已运行的窗口。监听线程上的回调不能抛异常。`Program` 取得单实例后立即开始监听，`FileRelay` 在窗口 `Load` 之前把收到的文件存起来，窗口关闭后丢弃。
+  - `SingleInstance`：互斥体加命名管道，第二个进程把文件路径转交给已运行的窗口。监听线程上的回调不能抛异常。`Program` 取得单实例后立即开始监听，`FileRelay` 在窗口显示并恢复会话之前把收到的文件存起来，窗口关闭后丢弃。
 - `UI/`：
   - `NoteEditor`：继承 RichTextBox，窗口类换成 RICHEDIT50W 纯文本模式。对外文本统一用 `\n` 换行，下标与控件一致；读写文本一律用 `GetText`/`SetText`/`ReplaceSelection`，不要用 `Text` 属性。富文本格式快捷键在 `ProcessCmdKey` 中屏蔽。中文字形通过字体关联处理：所选字体自带中文字形时跟随所选字体，否则用微软雅黑。
   - `NoteEditor` 取文本：全文用 `EM_GETTEXTEX` 的 `GT_RAWTEXT`，范围和光标行列用 TOM（`EM_GETOLEINTERFACE` 取得 ITextDocument，经 `dynamic` 调用）。`GT_DEFAULT` 和 `EM_GETTEXTRANGE` 会把 U+FFFD 换成空格，不能用。光标在选区的活动端，行号是逻辑行，不受自动换行影响。
+  - `NoteEditor` 重新排版时（编辑区尺寸、字体、换行或缩放变化），用 `EM_GETSCROLLPOS` 取得实际纵向滚动位置。RichEdit 可能保留旧的视口首行，导致文末贴在顶部并留下大块空白。实际位置超过更新后的底部范围时滚回文末，保留原选区和正文。
 - `NoteEditor` 与输入法：RichEdit 收到 `EM_STREAMOUT` 时会强制结束组字，把未选字的拼音写进正文。RichTextBox 的 `SelectionLength`、`SelectedText`、`Text`、`Rtf` 都走 `EM_STREAMOUT`，所以 `SelectionLength` 已改写为 `EM_EXGETSEL`；`SelectedText`、`Text`、`Rtf` 不要使用。定时器（自动保存、状态栏）在组字过程中也会触发，新增的定时操作要用真实输入法确认不会打断组字。
   - 控件写入时会改写 U+0007、U+2028、U+2029、U+FFF9–U+FFFC、U+FFFE、U+FFFF（见 `Unsupported`），`CanHold` 判断文本能否原样保存。垂直制表符和 U+FFFD 能原样保存。粘贴统一走 `PastePlainText`（Ctrl+V、Shift+Insert、`WM_PASTE`、菜单），把 U+2028/U+2029 换成换行；Shift+Enter 插入普通换行。
   - `MainForm.cs`（窗口、菜单、状态栏、快捷键）、`MainForm.Documents.cs`（标签页、载入、自动保存、手动保存与存档、另存为、关闭、会话）、`MainForm.Commands.cs`（编辑、查找、格式、查看、更新命令）。
@@ -49,7 +50,7 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
 - 自动命名：草稿每次编辑后检查 `CompletedFirstLine`，第一个非空行写完时把文件移到 `UniqueNotePath(首行)` 并改为 `Named`，立即写出，之后不再改名。文件被其他程序改过或移动失败时保持草稿，下次编辑再试。改路径后的存档历史、标签页历史迁移统一走 `AfterMove`。
 - 标签页上限 `MaxTabs` = 30：新建、打开文件、从历史打开以及启动后调用 `TrimTabs`，按 `LastViewed` 从早到晚关闭，当前标签和刚打开的标签除外，写不回文件的跳过。`LastViewed` 在切入、切出、关闭、退出和打开标签页历史时更新（`MarkViewed`），并记入会话；旧会话没有它时用文件修改时间代替。空白草稿不记入历史。
 - 从标签页历史打开时按记录的 `Kind` 重建标签页，默认文件夹中的笔记仍是程序管理的。
-- `ActivateDocument` 读取失败时当前标签不变：刚打开的文件（`closeOnFailure`）直接关闭标签，其余情况询问是否关闭。`ActivateNearest` 从指定位置起找第一个能打开的标签，都打不开时新建空白页；启动时 `RestoreSession` 只建立标签，`OpenFiles` 之后仍没有活动标签才调用它。批量关闭（清空、关闭其他）先切到保留的标签或不激活，避免逐个读入将被关闭的文件。
+- `ActivateDocument` 读取失败时当前标签不变：刚打开的文件（`closeOnFailure`）直接关闭标签，其余情况询问是否关闭。首次载入标签时，用容器的实际大小创建编辑器，显示后应用视图设置，再恢复选区并滚到光标。窗口显示后才恢复会话和打开命令行文件。`RestoreSession` 只建立标签，`OpenFiles` 之后仍没有活动标签才调用 `ActivateNearest`，从指定位置起找第一个能打开的标签，都打不开时新建空白页。批量关闭（清空、关闭其他）先切到保留的标签或不激活，避免逐个读入将被关闭的文件。
 - `WriteDocument` 写回前比较磁盘上的 `FileStamp` 与 `DiskStamp`：不同时，没有未写回的修改就重新载入，否则询问覆盖还是重新载入（与窗口激活时的检查共用 `KeepLocalAfterExternalChange`，询问期间不再写文件）。另存为前把 `DiskStamp` 设为目标文件当前状态（用户已确认覆盖）。`FileStamp` 都在读文件之前取得。
 - 自动保存失败时每 10 秒重试（`retryTimer`）。
 - 重命名：还没有文件的笔记在新位置建立文件；文件移动成功后，即使迁移存档历史失败也要改用新路径。重命名不改变位置，草稿重命名后是 `Named`，`File` 仍是 `File`。

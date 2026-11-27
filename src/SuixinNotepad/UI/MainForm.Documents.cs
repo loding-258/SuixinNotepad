@@ -293,6 +293,7 @@ namespace SuixinNotepad.UI
                 return true;
             }
 
+            bool restoreSelection = doc.Editor == null;
             try
             {
                 EnsureLoaded(doc);
@@ -322,8 +323,16 @@ namespace SuixinNotepad.UI
             }
             active = doc;
             MarkViewed(doc);
-            ApplyViewSettings(editor);
             editor.Visible = true;
+            ApplyViewSettings(editor);
+            if (restoreSelection)
+            {
+                int textLength = editor.TextLength;
+                int start = Math.Max(0, Math.Min(doc.PendingSelectionStart, textLength));
+                int length = Math.Max(0, Math.Min(doc.PendingSelectionLength, textLength - start));
+                editor.Select(start, length);
+                editor.RevealCaret();
+            }
             tabStrip.SelectedIndex = docs.IndexOf(doc);
             UpdateWindowTitle();
             UpdateStatus();
@@ -366,6 +375,7 @@ namespace SuixinNotepad.UI
 
             var editor = new NoteEditor
             {
+                Bounds = editorHost.ClientRectangle,
                 Dock = DockStyle.Fill,
                 Visible = false,
                 Font = editorFont,
@@ -382,11 +392,6 @@ namespace SuixinNotepad.UI
                 ApplyDecoded(doc, editor, content);
                 doc.DiskStamp = stamp;
             }
-
-            int start = Math.Max(0, Math.Min(doc.PendingSelectionStart, editor.TextLength));
-            int length = Math.Max(0, Math.Min(doc.PendingSelectionLength, editor.TextLength - start));
-            editor.Select(start, length);
-            editor.ScrollToCaret();
 
             editor.TextChanged += (s, e) => OnEditorTextChanged(doc);
             editor.SelectionChanged += (s, e) => { if (doc == active) RestartTimer(statusTimer); };

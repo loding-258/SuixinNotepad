@@ -116,11 +116,14 @@ namespace SuixinNotepad.UI
             messageTimer.Tick += (s, e) => { messageTimer.Stop(); messageLabel.Text = ""; };
 
             RestoreWindowBounds();
-            // 先建立上次的标签，再打开命令行中的文件；都没有激活任何标签时才激活上次的活动标签
-            int preferred = RestoreSession(session);
-            OpenFiles(startupFiles);
-            if (active == null) ActivateNearest(preferred);
-            TrimTabs(null);
+            // 窗口显示并完成布局后再载入首个标签页，RichEdit 才能按实际编辑区域排版和滚动。
+            Shown += (s, e) =>
+            {
+                int preferred = RestoreSession(session);
+                OpenFiles(startupFiles);
+                if (active == null) ActivateNearest(preferred);
+                TrimTabs(null);
+            };
         }
 
         private static ToolStripStatusLabel StatusCell(int width) => new ToolStripStatusLabel

@@ -76,10 +76,10 @@ namespace SuixinNotepad
 
                 using (var form = new MainForm(paths, settings, session, history, files))
                 {
-                    form.Load += (s, e) => relay.Attach(form);
                     form.FormClosed += (s, e) => relay.Detach();
                     form.Shown += (s, e) =>
                     {
+                        relay.Attach(form);
                         foreach (string? broken in new[] { brokenSettings, brokenSession, brokenHistory })
                         {
                             if (broken != null)
@@ -143,7 +143,7 @@ namespace SuixinNotepad
                 Post(form, files);
             }
 
-            /// <summary>窗口句柄已创建（Load 事件中调用），交付之前存下的文件。</summary>
+            /// <summary>窗口已显示并恢复会话，交付之前存下的文件。</summary>
             public void Attach(MainForm form)
             {
                 string[][] queued;

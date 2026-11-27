@@ -35,6 +35,7 @@ namespace SuixinNotepad.UI
         private static readonly char[] Unsupported = { '\u0007', '\u2028', '\u2029', '\uFFF9', '\uFFFA', '\uFFFB', '\uFFFC', '\uFFFE', '\uFFFF' };
 
         private bool wrapLines = true;
+        private bool clampScrollOnPaint;
 
         /// <summary>RichEdit 的 TOM 文档对象（ITextDocument），通过 IDispatch 调用。句柄存在期间有效。</summary>
         private object? tomDocument;
@@ -97,6 +98,7 @@ namespace SuixinNotepad.UI
                 int p = Math.Max(MinZoom, Math.Min(MaxZoom, value));
                 if (p == 100) SendMessage(Handle, EM_SETZOOM, IntPtr.Zero, IntPtr.Zero);
                 else SendMessage(Handle, EM_SETZOOM, (IntPtr)p, (IntPtr)100);
+                ClampVerticalScroll();
             }
         }
 
@@ -185,6 +187,7 @@ namespace SuixinNotepad.UI
                 }
             }
             base.OnFontChanged(e);
+            ClampVerticalScroll();
         }
 
         /// <summary>字体本身是否包含常用汉字字形。</summary>
@@ -288,6 +291,9 @@ namespace SuixinNotepad.UI
             }
         }
 
+        /// <summary>按当前视口滚动到活动光标。</summary>
+        public void RevealCaret() => SendMessage(Handle, EM_SCROLLCARET, IntPtr.Zero, IntPtr.Zero);
+
         /// <summary>
         /// 光标所在的逻辑行与列（从 1 开始，不受自动换行影响）。
         /// 有选区时光标在选区的活动端：从右往左选时在开头，否则在末尾。
@@ -362,10 +368,22 @@ namespace SuixinNotepad.UI
                 return;
             }
             base.WndProc(ref m);
-            if (m.Msg == WM_MOUSEWHEEL && (ModifierKeys & Keys.Control) == Keys.Control)
+            if (m.Msg == WM_SIZE)
+            {
+                // 最大化时 RichEdit 可能要等到绘制才更新滚动范围。
+                clampScrollOnPaint = true;
+                ClampVerticalScroll();
+            }
+            else if (m.Msg == WM_PAINT && clampScrollOnPaint)
+            {
+                clampScrollOnPaint = false;
+                ClampVerticalScroll();
+            }
+            else if (m.Msg == WM_MOUSEWHEEL && (ModifierKeys & Keys.Control) == Keys.Control)
             {
                 int zoom = ZoomPercent;
                 if (zoom < MinZoom || zoom > MaxZoom) ZoomPercent = zoom;
+                else ClampVerticalScroll();
                 ZoomChangedByUser?.Invoke(this, EventArgs.Empty);
             }
         }
@@ -412,6 +430,22 @@ namespace SuixinNotepad.UI
         private void ApplyWrap()
         {
             SendMessage(Handle, EM_SETTARGETDEVICE, IntPtr.Zero, (IntPtr)(wrapLines ? 0 : 1));
+            ClampVerticalScroll();
+        }
+
+        /// <summary>重新排版后把超出文末的滚动位置移回底部，保留选区和正文。</summary>
+        private void ClampVerticalScroll()
+        {
+            if (!IsHandleCreated || ClientSize.Height == 0) return;
+
+            SendMessage(Handle, EM_GETSCROLLPOS, IntPtr.Zero, out POINT position);
+            if (position.Y <= 0) return;
+
+            // RichEdit 可能保留超出新范围的首行；滚动条的位置已经被 Windows 限制，不能用于判断。
+            var scroll = new SCROLLINFO { Size = Marshal.SizeOf(typeof(SCROLLINFO)), Mask = SIF_RANGE | SIF_PAGE };
+            if (GetScrollInfo(Handle, SB_VERT, ref scroll) && scroll.Page != 0 &&
+                position.Y > Math.Max(scroll.Min, scroll.Max - scroll.Page))
+                SendMessage(Handle, WM_VSCROLL, (IntPtr)SB_BOTTOM, IntPtr.Zero);
         }
 
         private static string FromControl(string text) => text.Replace('\r', '\n');
@@ -421,6 +455,9 @@ namespace SuixinNotepad.UI
         #region Win32
 
         private const int WM_USER = 0x0400;
+        private const int WM_SIZE = 0x0005;
+        private const int WM_PAINT = 0x000F;
+        private const int WM_VSCROLL = 0x0115;
         private const int WM_MOUSEWHEEL = 0x020A;
         private const int WM_PASTE = 0x0302;
         private const int EM_GETOLEINTERFACE = WM_USER + 60;
@@ -429,6 +466,7 @@ namespace SuixinNotepad.UI
         private const int GT_RAWTEXT = 4;
         private const int EM_REPLACESEL = 0x00C2;
         private const int EM_SETMARGINS = 0x00D3;
+        private const int EM_SCROLLCARET = 0x00B7;
         private const int EC_LEFTMARGIN = 1;
         private const int EC_RIGHTMARGIN = 2;
         private const int EM_EMPTYUNDOBUFFER = 0x00CD;
@@ -443,6 +481,11 @@ namespace SuixinNotepad.UI
         private const int EM_GETLANGOPTIONS = WM_USER + 121;
         private const int EM_GETZOOM = WM_USER + 224;
         private const int EM_SETZOOM = WM_USER + 225;
+        private const int EM_GETSCROLLPOS = WM_USER + 221;
+        private const int SB_VERT = 1;
+        private const int SB_BOTTOM = 7;
+        private const int SIF_RANGE = 1;
+        private const int SIF_PAGE = 2;
 
         private const int EM_SETCHARFORMAT = WM_USER + 68;
         private const int TM_PLAINTEXT = 1;
@@ -500,6 +543,32 @@ namespace SuixinNotepad.UI
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref CHARRANGE lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT
+        {
+            public int X;
+            public int Y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SCROLLINFO
+        {
+            public int Size;
+            public int Mask;
+            public int Min;
+            public int Max;
+            public int Page;
+            public int Position;
+            public int TrackPosition;
+        }
+
+        [DllImport("user32.dll")]
+        [return: MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetScrollInfo(IntPtr hWnd, int bar, ref SCROLLINFO info);
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, out POINT lParam);
 
         [StructLayout(LayoutKind.Sequential)]
         private struct GETTEXTLENGTHEX

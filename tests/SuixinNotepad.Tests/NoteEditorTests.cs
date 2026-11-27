@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Drawing;
@@ -117,6 +118,37 @@ namespace SuixinNotepad.Tests
                 editor.GetCaretLineColumn(out line, out column);
                 Assert.Equal(2, line);
                 Assert.Equal(4, column);
+            });
+        }
+
+        [Theory]
+        [InlineData(420, 100)]
+        [InlineData(100, 500)]
+        public void 编辑区能容纳更多行后文末仍位于视口底部(int tallerHeight, int initialZoom)
+        {
+            OnSta(editor =>
+            {
+                Form form = Assert.IsType<Form>(editor.Parent);
+                form.ClientSize = new Size(640, 100);
+                editor.ZoomPercent = initialZoom;
+                string text = string.Concat(Enumerable.Repeat("中文正文\n", 180)) + "最后一行";
+                editor.SetText(text);
+                int selectionStart = text.Length - 3;
+                editor.Select(selectionStart, 3);
+                const int verticalScroll = 0x0115;
+                const int scrollToBottom = 7;
+                SendMessage(editor.Handle, verticalScroll, (IntPtr)scrollToBottom, IntPtr.Zero);
+
+                if (initialZoom == 100)
+                    form.ClientSize = new Size(640, tallerHeight);
+                else
+                    editor.ZoomPercent = 100;
+
+                int lastLineY = editor.GetPositionFromCharIndex(text.Length - 1).Y;
+                Assert.InRange(lastLineY, editor.ClientSize.Height / 2, editor.ClientSize.Height - 1);
+                Assert.Equal(text, editor.GetText());
+                Assert.Equal(selectionStart, editor.SelectionStart);
+                Assert.Equal(3, editor.SelectionLength);
             });
         }
 
