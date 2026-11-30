@@ -61,12 +61,7 @@ namespace SuixinNotepad.UI
                         : File.Exists(path) ? File.GetLastWriteTime(path) : DateTime.MinValue,
                 };
                 doc.RestoreTitle(tab.Title);
-                TextEncoding? forced = TextEncoding.FromName(tab.Encoding);
-                if (forced != null)
-                {
-                    doc.Encoding = forced;
-                    doc.EncodingForced = true;
-                }
+                ApplyRememberedEncoding(doc, tab.Encoding);
                 if (i <= session.ActiveIndex) preferred = docs.Count;
                 AddDocument(doc, docs.Count);
             }
@@ -189,6 +184,7 @@ namespace SuixinNotepad.UI
                 }
 
                 var doc = new NoteDocument(path, NoteKind.File);
+                ApplyRememberedEncoding(doc, history.Find(path)?.Encoding);
                 AddDocument(doc, InsertIndex);
                 if (!ActivateDocument(doc, closeOnFailure: true)) continue;
                 TrimTabs(doc);
@@ -241,11 +237,20 @@ namespace SuixinNotepad.UI
 
             var doc = new NoteDocument(entry.Path, entry.Kind);
             doc.RestoreTitle(entry.Title);
+            ApplyRememberedEncoding(doc, entry.Encoding);
             AddDocument(doc, InsertIndex);
             if (!ActivateDocument(doc, closeOnFailure: true)) return;
             TrimTabs(doc);
             if (doc.Lossy) MessageBox.Show(this, LossyMessage(doc), AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             else if (!doc.IsDraft) ApplyLogStamp(doc);
+        }
+
+        private static void ApplyRememberedEncoding(NoteDocument doc, string? name)
+        {
+            TextEncoding? encoding = TextEncoding.FromName(name);
+            if (encoding == null) return;
+            doc.Encoding = encoding;
+            doc.EncodingForced = true;
         }
 
         private static string ReadOnlyHint(NoteDocument doc) =>
@@ -521,7 +526,7 @@ namespace SuixinNotepad.UI
             if (emptyDraft)
                 history.Remove(doc.Path);
             else
-                history.Record(doc.Path, doc.Title, doc.Kind, doc.LastViewed);
+                history.Record(doc.Path, doc.Title, doc.Kind, doc.LastViewed, doc.EncodingForced ? doc.Encoding.Name : null);
         }
 
         private static void RestartTimer(Timer timer)

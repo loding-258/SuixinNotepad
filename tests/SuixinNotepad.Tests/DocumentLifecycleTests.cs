@@ -66,6 +66,60 @@ namespace SuixinNotepad.Tests
             });
         }
 
+        [Fact]
+        public void 清空标签页后重新打开时恢复指定编码且仍以BOM为准()
+        {
+            WithDocument(NoteKind.File, "é", (form, doc, paths) =>
+            {
+                RunCommand(form, "ReopenWithEncoding", TextEncoding.Gbk);
+                Assert.Equal("茅", doc.Editor!.GetText());
+                RunCommand(form, "ClearAllTabs");
+
+                TabHistory history = JsonFile.Load<TabHistory>(paths.HistoryFile);
+                TabHistoryEntry entry = Assert.Single(history.Entries);
+                Assert.Equal(TextEncoding.Gbk.Name, entry.Encoding);
+                RunCommand(form, "OpenFromHistory", entry);
+                Assert.Equal("茅", ActiveDocument(form).Editor!.GetText());
+
+                RunCommand(form, "ClearAllTabs");
+                RunCommand(form, "OpenFiles", (object)new[] { doc.Path });
+                Assert.Equal("茅", ActiveDocument(form).Editor!.GetText());
+
+                RunCommand(form, "ClearAllTabs");
+                File.WriteAllText(doc.Path, "外部程序使用 UTF-8", new UTF8Encoding(true));
+                RunCommand(form, "OpenFiles", (object)new[] { doc.Path });
+                NoteDocument reopened = ActiveDocument(form);
+                Assert.Equal("外部程序使用 UTF-8", reopened.Editor!.GetText());
+                Assert.Same(TextEncoding.Utf8Bom, reopened.Encoding);
+                Assert.False(reopened.EncodingForced);
+            });
+        }
+
+        [Fact]
+        public void 外部打开请求在窗口可用后依次切换标签()
+        {
+            WithDocument(NoteKind.File, "当前正在编辑", (form, doc, paths) =>
+            {
+                string directory = Path.GetDirectoryName(doc.Path)!;
+                string first = Path.Combine(directory, "第一个请求.txt");
+                string second = Path.Combine(directory, "第二个请求.txt");
+                File.WriteAllText(first, "先打开");
+                File.WriteAllText(second, "后打开");
+
+                form.Enabled = false;
+                form.OpenFromOtherInstance(new[] { first });
+                form.OpenFromOtherInstance(new[] { second });
+                Assert.Same(doc, ActiveDocument(form));
+                Assert.Single(JsonFile.Load<SessionState>(paths.SessionFile).Tabs);
+
+                form.Enabled = true;
+                RunCommand(form, "OpenPendingFiles");
+                Assert.Equal(second, ActiveDocument(form).Path);
+                Assert.Equal(new[] { doc.Path, first, second },
+                    JsonFile.Load<SessionState>(paths.SessionFile).Tabs.ConvertAll(tab => tab.Path));
+            });
+        }
+
         private static void WithDocument(NoteKind kind, string content, Action<MainForm, NoteDocument, AppPaths> test)
         {
             Exception? error = null;
@@ -99,9 +153,12 @@ namespace SuixinNotepad.Tests
             if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
         }
 
+        private static NoteDocument ActiveDocument(MainForm form) =>
+            Assert.IsType<NoteDocument>(typeof(MainForm).GetField("active", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form));
+
         private static object? RunCommand(MainForm form, string name, params object[] arguments)
         {
-            MethodInfo method = typeof(MainForm).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)
+            MethodInfo method = typeof(MainForm).GetMethod(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
                 ?? throw new MissingMethodException(typeof(MainForm).Name, name);
             return method.Invoke(form, arguments);
         }

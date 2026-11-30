@@ -37,6 +37,8 @@ namespace SuixinNotepad.UI
         private readonly Timer retryTimer = new Timer { Interval = 10000 };
         private readonly Timer statusTimer = new Timer { Interval = 120 };
         private readonly Timer messageTimer = new Timer { Interval = 5000 };
+        private readonly Timer incomingFilesTimer = new Timer { Interval = 100 };
+        private readonly Queue<string[]> incomingFiles = new Queue<string[]>();
         private readonly ContextMenuStrip editorMenu = new ContextMenuStrip();
         private readonly ContextMenuStrip tabMenu = new ContextMenuStrip();
         private readonly TextPrinter printer = new TextPrinter();
@@ -52,6 +54,7 @@ namespace SuixinNotepad.UI
         private bool askingExternalChange;
         private bool shutdownDone;
         private bool installingUpdate;
+        private bool openingIncomingFiles;
         private FormWindowState lastVisibleState = FormWindowState.Normal;
 
         private ToolStripMenuItem wordWrapItem = null!;
@@ -114,6 +117,7 @@ namespace SuixinNotepad.UI
             retryTimer.Tick += (s, e) => AutosaveTick();
             statusTimer.Tick += (s, e) => { statusTimer.Stop(); UpdateStatus(); };
             messageTimer.Tick += (s, e) => { messageTimer.Stop(); messageLabel.Text = ""; };
+            incomingFilesTimer.Tick += (s, e) => OpenPendingFiles();
 
             RestoreWindowBounds();
             // 窗口显示并完成布局后再载入首个标签页，RichEdit 才能按实际编辑区域排版和滚动。
@@ -412,6 +416,7 @@ namespace SuixinNotepad.UI
                     NewTab();
                     return true;
                 case Keys.Control | Keys.Add:
+                case Keys.Control | Keys.Shift | Keys.Oemplus:
                     ChangeZoom(+10);
                     return true;
                 case Keys.Control | Keys.Subtract:
@@ -494,10 +499,44 @@ namespace SuixinNotepad.UI
         /// <summary>由其他进程启动时转交的文件。</summary>
         public void OpenFromOtherInstance(string[] files)
         {
-            OpenFiles(files);
-            if (WindowState == FormWindowState.Minimized) WindowState = lastVisibleState;
-            Activate();
+            if (shutdownDone || IsDisposed) return;
+            incomingFiles.Enqueue(files);
+            OpenPendingFiles();
         }
+
+        private void OpenPendingFiles()
+        {
+            if (openingIncomingFiles) return;
+            if (shutdownDone || incomingFiles.Count == 0)
+            {
+                incomingFilesTimer.Stop();
+                return;
+            }
+            // 原生文件对话框的消息循环也会收到转交请求。等当前操作完成再切换标签。
+            if (!Enabled || !IsWindowEnabled(Handle))
+            {
+                incomingFilesTimer.Start();
+                return;
+            }
+
+            incomingFilesTimer.Stop();
+            openingIncomingFiles = true;
+            try
+            {
+                while (incomingFiles.Count > 0 && !shutdownDone)
+                    OpenFiles(incomingFiles.Dequeue());
+                if (shutdownDone) return;
+                if (WindowState == FormWindowState.Minimized) WindowState = lastVisibleState;
+                Activate();
+            }
+            finally
+            {
+                openingIncomingFiles = false;
+            }
+        }
+
+        [DllImport("user32.dll")]
+        private static extern bool IsWindowEnabled(IntPtr hWnd);
 
         private void ShowAbout()
         {
@@ -529,6 +568,7 @@ namespace SuixinNotepad.UI
                 retryTimer.Dispose();
                 statusTimer.Dispose();
                 messageTimer.Dispose();
+                incomingFilesTimer.Dispose();
                 editorFont.Dispose();
                 findDialog?.Dispose();
             }

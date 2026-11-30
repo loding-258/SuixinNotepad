@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Windows.Forms;
 using SuixinNotepad.Core;
 
@@ -36,6 +37,7 @@ namespace SuixinNotepad.UI
         {
             this.host = host;
             KeyPreview = true;
+            StartPosition = FormStartPosition.Manual;
 
             var fields = MakeTable(2);
             fields.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -117,6 +119,35 @@ namespace SuixinNotepad.UI
             WrapAround = wrapAround.Checked,
             Up = direction.Visible && up.Checked,
         };
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            if (Owner is Form parent)
+            {
+                PerformLayout();
+                Rectangle workArea = Screen.FromControl(parent).WorkingArea;
+                int x = parent.Left + (parent.Width - Width) / 2;
+                int y = parent.Top + (parent.Height - Height) / 2;
+                Location = new Point(Math.Max(workArea.Left, Math.Min(workArea.Right - Width, x)),
+                    Math.Max(workArea.Top, Math.Min(workArea.Bottom - Height, y)));
+            }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.F3 || keyData == (Keys.Shift | Keys.F3))
+            {
+                if (findBox.TextLength > 0)
+                {
+                    FindOptions options = ReadOptions();
+                    options.Up = keyData != Keys.F3;
+                    host.FindNext(options);
+                }
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
 
         private void UpdateButtons()
         {

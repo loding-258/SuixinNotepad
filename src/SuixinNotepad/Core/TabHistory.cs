@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Runtime.Serialization;
 
 namespace SuixinNotepad.Core
@@ -25,14 +26,25 @@ namespace SuixinNotepad.Core
         private void OnDeserialized(StreamingContext context)
         {
             if (Entries == null || Entries.Contains(null!)) throw new SerializationException("标签页历史中的列表无效。");
-            Entries.Sort((a, b) => b.Viewed.CompareTo(a.Viewed));
+            // 已保存时间只有秒，同一秒内以文件中原有的先后顺序为准。
+            Entries = Entries.OrderByDescending(e => e.Viewed).ToList();
         }
 
         /// <summary>记下一次查看。同一文件只保留一条，超出上限时丢弃最早的记录。</summary>
-        public void Record(string path, string title, NoteKind kind, DateTime viewed)
+        public void Record(string path, string title, NoteKind kind, DateTime viewed, string? encoding = null)
         {
+            TabHistoryEntry? previous = Find(path);
+            if (previous != null && previous.Viewed == viewed)
+            {
+                previous.Path = path;
+                previous.Title = title;
+                previous.Kind = kind;
+                previous.Encoding = encoding;
+                return;
+            }
+
             Remove(path);
-            var entry = new TabHistoryEntry { Path = path, Title = title, Kind = kind, Viewed = viewed };
+            var entry = new TabHistoryEntry { Path = path, Title = title, Kind = kind, Viewed = viewed, Encoding = encoding };
             int index = Entries.FindIndex(e => e.Viewed <= viewed);
             Entries.Insert(index < 0 ? Entries.Count : index, entry);
             if (Entries.Count > MaxEntries) Entries.RemoveRange(MaxEntries, Entries.Count - MaxEntries);
@@ -72,6 +84,9 @@ namespace SuixinNotepad.Core
         [DataMember] public string Path { get; set; } = "";
         [DataMember] public string Title { get; set; } = "";
         [DataMember] public NoteKind Kind { get; set; }
+
+        /// <summary>用户指定的编码名称；没有指定时打开文件自动识别。</summary>
+        [DataMember(EmitDefaultValue = false)] public string? Encoding { get; set; }
 
         /// <summary>最近一次查看的时间（本地时间）。</summary>
         [DataMember] public DateTime Viewed { get; set; }

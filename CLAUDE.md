@@ -28,12 +28,12 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
   - `FilePath`：`Normalize`（完整路径并展开 8.3 短文件名）、`SameFile`（按卷序列号和文件编号判断同一文件）、`ResolveLinks`。查找已打开的文档一律用 `SameFile`，不要比较路径字符串。
   - `BackupStore` 为每个文件建一个存档目录，目录名为“文件名_完整路径 SHA256 前 16 位”，`source.txt` 记录原路径。存档按时间和同一毫秒内的数字编号排序，完整写入后才出现在列表中。`Create` 遇到与最新存档相同的内容返回 false。`Cleanup` 按一年、50 份清理，保留 `keep` 指定的存档。`MoveHistory` 用于另存为和重命名，按原顺序迁移，并保留目录内其他文件。
   - `NoteNaming`：`NoteKind` 表示标签页文件的来历：`Draft`（默认文件夹中的“无标题-时间”临时文件，标签显示首行）、`Named`（默认文件夹中已命名的笔记：自动命名、在默认文件夹中重命名、退出时的恢复文件）、`File`（用户打开或指定位置的文件）。`Draft` 和 `Named` 合称程序管理的笔记（`NoteDocument.Managed`）。`CompletedFirstLine` 判断第一个非空行是否已写完，`ToFileStem` 把它变成可用的文件名（非法字符换下划线、截到 50 字且不拆代理对、避开 CON 等设备名）。
-  - `TabHistory`：标签页历史，存于 `history.json`。每个文件一条，按查看时间从新到旧，最多 500 条。路径都已经过 `FilePath.Normalize`，按不区分大小写的字符串比较（不用 `SameFile`，避免逐条访问磁盘）。`Move` 用于文件改名后让记录跟随新路径。
+  - `TabHistory` 将最近查看的 500 个文件和用户指定的编码存于 `history.json`。路径经 `FilePath.Normalize`，按不区分大小写的字符串比较。查看时间按秒保存，重新载入时保持同秒条目的已有顺序。查看时间未变时直接更新条目信息。`Move` 用于让记录跟随文件改名。
   - `AppSettings` / `SessionState`：设置和会话，存于 `%LOCALAPPDATA%\SuixinNotepad`（经 `Environment.GetFolderPath` 取得，设置 `LOCALAPPDATA` 环境变量不能改变它，手工测试会用到真实数据）。新增字段的默认值写在 `[OnDeserializing]` 方法里，旧文件缺字段时才能拿到正确默认值；会话中的 `Kind` 取代旧版本的 `Untitled`：旧文件只有 `Untitled` 时由它推出 `Kind`，新文件不再写出 `Untitled`。`[OnDeserialized]` 校验字段，null、空字体名、无效字号等抛 `SerializationException`，由 `JsonFile.LoadOrDefault` 按损坏处理（改名留档、用默认内容）。读文件本身出错（被占用、无权限）时 `Program` 提示后退出，不用默认内容覆盖。
   - `UpdateService` 从 HTTPS 或完整文件路径读取 `latest.json`，验证三段版本号、安装包位置和 SHA-256。每次重定向须使用 HTTPS，最多 10 次。清单和安装包读取上限分别为 128 KB 和 64 MB。文件夹清单中的安装包须在同一文件夹。安装包校验通过后才写入，写入成功后按版本文件名清理本程序的旧安装包。`UpdateException` 的消息可直接展示，自动检查失败时安静退出。
   - `AppSettings.DefaultUpdateSource` 指向 GitHub 最新发布的下载目录（`releases/latest/download/`），发布时同时上传安装包和 `latest.json`。`UpdateSource` 供自行架设更新地址时使用，留空时采用 `EffectiveUpdateSource` 的默认地址。早期设置中的 GitHub 地址（含 `FormerUpdateSource`）读入时清空。界面通过 `AutoCheckUpdates` 控制自动检查。
   - `DefaultApp`：.txt 默认打开程序。Windows 不允许程序直接改默认程序，只能用 `SHOpenWithDialog` 弹出系统对话框由用户确认；对话框关闭时总返回成功，结果用 `AssocQueryString` 重新查询。安装包用 `--choose-default-txt` 参数调用它。
-  - `SingleInstance` 用互斥体和命名管道将文件路径转交给已运行的窗口。监听线程上的回调不能抛异常。`Program` 取得单实例后立即开始监听。`FileRelay` 在窗口恢复会话后按接收顺序交付路径，关闭窗口后丢弃后续回调。退出时取消未完成的管道操作，等监听退出再释放互斥体。
+  - `SingleInstance` 用互斥体和命名管道将文件路径转交给已运行的窗口。监听线程上的回调不能抛异常。`Program` 取得单实例后立即开始监听。`FileRelay` 在窗口恢复会话后按接收顺序交付路径，关闭窗口后丢弃后续回调。主窗口在另存为等对话框期间暂存请求，恢复可操作后依次打开。退出时取消未完成的管道操作，等监听退出再释放互斥体。
 - `UI/`：
   - `NoteEditor`：继承 RichTextBox，窗口类换成 RICHEDIT50W 纯文本模式。对外文本统一用 `\n` 换行，下标与控件一致；读写文本一律用 `GetText`/`SetText`/`ReplaceSelection`，不要用 `Text` 属性。富文本格式快捷键在 `ProcessCmdKey` 中屏蔽。中文字形通过字体关联处理：所选字体自带中文字形时跟随所选字体，否则用微软雅黑。
   - `NoteEditor` 取文本：全文用 `EM_GETTEXTEX` 的 `GT_RAWTEXT`，范围和光标行列用 TOM（`EM_GETOLEINTERFACE` 取得 ITextDocument，经 `dynamic` 调用）。`GT_DEFAULT` 和 `EM_GETTEXTRANGE` 会把 U+FFFD 换成空格，不能用。光标在选区的活动端，行号是逻辑行，不受自动换行影响。
@@ -44,6 +44,7 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
   - `TabStrip` 自绘标签栏，标签绘制和鼠标命中采用同一可视区域。`MainForm` 在激活成功后设置 `SelectedIndex`。关闭需要鼠标在同一标签上按下和松开，拖动标签时按相邻标签的中心位置换位。失去鼠标捕获或增删标签时清除按键状态。界面尺寸统一用 `Dpi.Scale` 换算。
   - `TextPrinter` 用打印页面的绘图对象测量空格和正文。正文区域容纳不了任何文字时提示调整页边距或字号。
   - 对话框继承 `DialogBase`。可调整大小的列表对话框（`HistoryDialog` 存档历史、`TabHistoryDialog` 标签页历史）直接继承 `Form`。
+  - `FindReplaceDialog` 首次打开时按实际尺寸在主窗口上居中，并限制在所在屏幕的工作区内。同一次运行中再次打开保留对话框位置，焦点在查找窗口时 F3 和 Shift+F3 使用当前输入的查找词。
 
 ## 关键行为约定
 
@@ -51,7 +52,7 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
 - 只有“清空标签页”会关闭全部标签页。`RetireDocument` 仅删除确认仍为空白的程序管理笔记，并移出标签页历史。磁盘已变化、只读或放弃未保存修改时保留原文件。会话恢复时打不开的文件照样保留标签。
 - 自动命名：草稿每次编辑后检查 `CompletedFirstLine`，第一个非空行写完时把文件移到 `UniqueNotePath(首行)` 并改为 `Named`，立即写出，之后不再改名。文件被其他程序改过或移动失败时保持草稿，下次编辑再试。改路径后的存档历史、标签页历史迁移统一走 `AfterMove`。
 - 标签页上限 `MaxTabs` = 30：新建、打开文件、从历史打开以及启动后调用 `TrimTabs`，按 `LastViewed` 从早到晚关闭，当前标签和刚打开的标签除外，写不回文件的跳过。`LastViewed` 在切入、切出、关闭、退出和打开标签页历史时更新（`MarkViewed`），并记入会话；旧会话没有它时用文件修改时间代替。空白草稿不记入历史。
-- 从标签页历史打开时按记录的 `Kind` 重建标签页，默认文件夹中的笔记仍是程序管理的。
+- 从标签页历史打开时按记录的 `Kind` 重建标签页，默认文件夹中的笔记仍是程序管理的。从历史或文件打开时使用历史条目中的显式编码，文件上的 BOM 优先。
 - `ActivateDocument` 读取失败时当前标签不变：刚打开的文件（`closeOnFailure`）直接关闭标签，其余情况询问是否关闭。首次载入标签时，用容器的实际大小创建编辑器，显示后应用视图设置，再恢复选区并滚到光标。窗口显示后才恢复会话和打开命令行文件。`RestoreSession` 只建立标签，`OpenFiles` 之后仍没有活动标签才调用 `ActivateNearest`，从指定位置起找第一个能打开的标签，都打不开时新建空白页。批量关闭（清空、关闭其他）先切到保留的标签或不激活，避免逐个读入将被关闭的文件。
 - `WriteDocument` 写回前比较磁盘上的 `FileStamp` 与 `DiskStamp`。磁盘文件有变化且编辑器中有修改时，询问覆盖或重新载入。编辑器没有修改时直接重新载入。窗口激活时也走 `KeepLocalAfterExternalChange`，询问期间暂停自动保存。读文件前取状态，准备写入时再核对状态。
 - 自动保存失败时每 10 秒重试（`retryTimer`）。

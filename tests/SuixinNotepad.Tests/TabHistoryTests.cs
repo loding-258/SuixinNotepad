@@ -86,6 +86,24 @@ namespace SuixinNotepad.Tests
             Assert.Equal(T0, entry.Viewed);
         }
 
+        [Fact]
+        public void 同一秒的历史在重读和同步未查看的标签后保持原顺序()
+        {
+            var history = new TabHistory();
+            for (int i = 0; i < 24; i++)
+                history.Record(@"D:\" + i + ".txt", i.ToString(), NoteKind.File, T0.AddMilliseconds(i));
+            string[] order = history.Entries.Select(e => e.Path).ToArray();
+
+            TabHistory loaded = JsonFile.Deserialize<TabHistory>(JsonFile.Serialize(history));
+            Assert.Equal(order, loaded.Entries.Select(e => e.Path));
+
+            foreach (TabHistoryEntry entry in loaded.Entries.ToArray().Reverse())
+                loaded.Record(entry.Path, "新的标题", entry.Kind, entry.Viewed);
+
+            Assert.Equal(order, loaded.Entries.Select(e => e.Path));
+            Assert.All(loaded.Entries, entry => Assert.Equal("新的标题", entry.Title));
+        }
+
         [Theory]
         [InlineData("{\"Entries\":null}")]
         [InlineData("{\"Entries\":[null]}")]
