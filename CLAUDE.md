@@ -70,3 +70,4 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
 - `build.ps1` 和 `.iss` 含中文，必须保存为带 BOM 的 UTF-8（Windows PowerShell 5.1 和 ISCC 需要）。
 - 修改代码后提交到本地 git，中文提交说明，不 push。提交说明不加 `Co-Authored-By` 等署名行，GitHub 贡献者中只保留项目作者。
 - 项目以 MIT 许可证开源，远程仓库为 https://github.com/loding-258/SuixinNotepad（`origin` 仍记着改名前的地址，经 GitHub 跳转），只在用户要求时推送。
+- 按用户要求发布二进制更新时，把安装包和 `latest.json` 上传为正式发布的附件，并验证公开更新地址返回的两个文件。构建提交仅在本地时，发布说明记录完整构建提交号和 GitHub 自动源码归档对应的远端提交。

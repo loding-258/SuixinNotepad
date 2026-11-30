@@ -106,7 +106,7 @@
 
 1. 修改 `Directory.Build.props` 里的 `<Version>`。程序版本、安装包版本和更新清单都从这里读取。
 2. 运行 `.\build.ps1`。
-3. 在 GitHub 上新建发布，标签为 `v<版本>`，把 `dist\` 下的安装包和 `latest.json` 都作为附件上传：`gh release create v<版本> dist\*.exe dist\latest.json`。
+3. 在 GitHub 上新建标签为 `v<版本>` 的发布，上传对应版本的安装包和 `dist\latest.json`，再设为最新正式版。发布后从更新地址下载这两个附件，核对版本、文件名和 SHA-256。
 
 也可以自己架设更新位置。把 `dist\` 下的两个文件放到网站目录（如 `https://example.com/suixin/`）或共享文件夹（如 `\\server\share\suixin`），再把这个位置填到 `%LOCALAPPDATA%\SuixinNotepad\settings.json` 的 `UpdateSource` 中（程序未运行时修改）。也可填写清单文件的完整地址。网站地址及每次跳转都必须使用 HTTPS。清单放在文件夹中时，安装包必须和清单在同一个文件夹。`UpdateSource` 为空时使用 GitHub 上的发布。
 
