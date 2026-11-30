@@ -32,7 +32,7 @@ namespace SuixinNotepad.UI
             {
                 PrintText(owner, text, font, title);
             }
-            catch (Exception ex) when (ex is InvalidPrinterException || ex is Win32Exception)
+            catch (Exception ex) when (ex is InvalidPrinterException || ex is Win32Exception || ex is InvalidOperationException)
             {
                 MessageBox.Show(owner, "无法打印：" + ex.Message, MainForm.AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
@@ -53,34 +53,32 @@ namespace SuixinNotepad.UI
                 using (var footer = new StringFormat { Alignment = StringAlignment.Center })
                 {
                     format.FormatFlags |= StringFormatFlags.LineLimit | StringFormatFlags.MeasureTrailingSpaces;
-                    format.SetTabStops(0, new[] { 4 * MeasureSpace(font) });
-
                     document.PrintPage += (s, e) =>
                     {
                         page++;
                         Graphics g = e.Graphics!;
                         Rectangle bounds = e.MarginBounds;
+                        if (bounds.Width <= 0 || bounds.Height <= 0)
+                            throw new InvalidOperationException("页边距过大，没有可用的正文区域。");
+
+                        // 制表位与正文使用同一台打印机的度量单位，并保留空格宽度。
+                        float spaceWidth = g.MeasureString(" ", font, PointF.Empty, format).Width;
+                        format.SetTabStops(0, new[] { 4 * spaceWidth });
+                        g.MeasureString(remaining, font, bounds.Size, format, out int chars, out _);
+                        if (remaining.Length > 0 && chars == 0)
+                            throw new InvalidOperationException("正文区域容纳不了文字，请调整页边距或字号。");
+
                         float headerHeight = small.GetHeight(g);
 
                         g.DrawString(title, small, Brushes.Black, new RectangleF(bounds.Left, bounds.Top - headerHeight * 2, bounds.Width, headerHeight), header);
                         g.DrawString("第 " + page + " 页", small, Brushes.Black, new RectangleF(bounds.Left, bounds.Bottom + headerHeight, bounds.Width, headerHeight), footer);
 
-                        g.MeasureString(remaining, font, bounds.Size, format, out int chars, out _);
                         g.DrawString(remaining.Substring(0, chars), font, Brushes.Black, bounds, format);
                         remaining = remaining.Substring(chars);
-                        e.HasMorePages = remaining.Length > 0 && chars > 0;
+                        e.HasMorePages = remaining.Length > 0;
                     };
                     document.Print();
                 }
-            }
-        }
-
-        private static float MeasureSpace(Font font)
-        {
-            using (var bmp = new Bitmap(1, 1))
-            using (Graphics g = Graphics.FromImage(bmp))
-            {
-                return g.MeasureString(" ", font, PointF.Empty, StringFormat.GenericTypographic).Width;
             }
         }
     }

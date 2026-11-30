@@ -126,6 +126,7 @@ namespace SuixinNotepad
             private readonly object gate = new object();
             private readonly List<string[]> pending = new List<string[]>();
             private MainForm? target;
+            private bool detached;
 
             /// <summary>在监听线程上调用，不能抛出异常。</summary>
             public void Receive(string[] files)
@@ -133,6 +134,7 @@ namespace SuixinNotepad
                 MainForm? form;
                 lock (gate)
                 {
+                    if (detached) return;
                     if (target == null)
                     {
                         pending.Add(files);
@@ -146,19 +148,23 @@ namespace SuixinNotepad
             /// <summary>窗口已显示并恢复会话，交付之前存下的文件。</summary>
             public void Attach(MainForm form)
             {
-                string[][] queued;
                 lock (gate)
                 {
+                    if (detached) return;
                     target = form;
-                    queued = pending.ToArray();
+                    foreach (string[] files in pending) Post(form, files);
                     pending.Clear();
                 }
-                foreach (string[] files in queued) Post(form, files);
             }
 
             public void Detach()
             {
-                lock (gate) target = null;
+                lock (gate)
+                {
+                    detached = true;
+                    target = null;
+                    pending.Clear();
+                }
             }
 
             private static void Post(MainForm form, string[] files)
@@ -183,8 +189,17 @@ namespace SuixinNotepad
             try
             {
                 string log = Path.Combine(paths.DataRoot, "error.log");
-                File.AppendAllText(log, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n" + ex + "\r\n\r\n", Encoding.UTF8);
-                MessageBox.Show("程序出现错误：" + ex.Message + "\r\n\r\n详细信息已记录到：\r\n" + log, MainForm.AppName,
+                string details;
+                try
+                {
+                    File.AppendAllText(log, DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + "\r\n" + ex + "\r\n\r\n", Encoding.UTF8);
+                    details = "详细信息已记录到：\r\n" + log;
+                }
+                catch (Exception writeError) when (writeError is IOException || writeError is UnauthorizedAccessException || writeError is SecurityException)
+                {
+                    details = "无法写入错误日志：" + writeError.Message;
+                }
+                MessageBox.Show("程序出现错误：" + ex.Message + "\r\n\r\n" + details, MainForm.AppName,
                     MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
             finally

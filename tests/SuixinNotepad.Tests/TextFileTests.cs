@@ -99,6 +99,17 @@ namespace SuixinNotepad.Tests
             Assert.Equal("中文", decoded.Text);
         }
 
+        [Fact]
+        public void 截断的UTF32文件保留BOM指定的编码并标记有损()
+        {
+            byte[] bytes = { 0xFF, 0xFE, 0x00, 0x00, 0x41, 0x00 };
+
+            DecodedText decoded = TextFile.Decode(bytes);
+
+            Assert.Same(TextEncoding.Utf32LE, decoded.Encoding);
+            Assert.False(decoded.Lossless);
+        }
+
         [Theory]
         [InlineData("a\r\nb\nc", true)]
         [InlineData("a\r\nb\rc", true)]
@@ -121,6 +132,14 @@ namespace SuixinNotepad.Tests
             }
         }
 
+        [Fact]
+        public void 编码后的文件大小上限包含BOM()
+        {
+            string text = new string('字', (int)(TextFile.MaxFileSize / 3));
+
+            Assert.Throws<FileTooLargeException>(() => TextFile.Encode(text, TextEncoding.Utf8Bom, LineEnding.Lf));
+        }
+
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
         private static extern bool CreateHardLink(string fileName, string existingFileName, IntPtr security);
 
@@ -135,7 +154,7 @@ namespace SuixinNotepad.Tests
                 Assert.True(CreateHardLink(b, a, IntPtr.Zero));
                 Assert.True(FilePath.SameFile(a, b));
 
-                TextFile.WriteAtomic(a, Encoding.UTF8.GetBytes("new"));
+                TextFile.ReplaceExisting(a, Encoding.UTF8.GetBytes("new"), FileStamp.Of(a)!.Value);
 
                 Assert.Equal("new", File.ReadAllText(b));
                 Assert.True(FilePath.SameFile(a, b));
@@ -169,6 +188,50 @@ namespace SuixinNotepad.Tests
                 Assert.Equal("new", File.ReadAllText(path));
                 Assert.Equal("fresh", File.ReadAllText(temp.File("b.txt")));
                 Assert.Equal(2, Directory.GetFiles(temp.Path).Length);
+            }
+        }
+
+        [Fact]
+        public void 原子新建保留已有文件并清理临时文件()
+        {
+            using (var temp = new TempDir())
+            {
+                string path = temp.File("a.txt");
+                TextFile.CreateNew(path, Encoding.UTF8.GetBytes("原内容"));
+
+                Assert.Throws<IOException>(() => TextFile.CreateNew(path, Encoding.UTF8.GetBytes("新内容")));
+
+                Assert.Equal("原内容", File.ReadAllText(path));
+                Assert.Single(Directory.GetFileSystemEntries(temp.Path));
+            }
+        }
+
+        [Fact]
+        public void 原子替换识别相同大小和时间戳的外部文件替换()
+        {
+            using (var temp = new TempDir())
+            {
+                string path = temp.File("a.txt");
+                string staged = temp.File("b.txt");
+                var time = new DateTime(2026, 10, 17, 9, 0, 0, DateTimeKind.Utc);
+                File.WriteAllText(path, "one");
+                File.SetLastWriteTimeUtc(path, time);
+                FileStamp original = FileStamp.Of(path)!.Value;
+
+                File.WriteAllText(staged, "two");
+                File.SetLastWriteTimeUtc(staged, time);
+                File.Replace(staged, path, null);
+                FileStamp replacement = FileStamp.Of(path)!.Value;
+
+                Assert.Equal(original.Length, replacement.Length);
+                Assert.Equal(original.LastWriteUtc, replacement.LastWriteUtc);
+                Assert.NotEqual(original, replacement);
+                Assert.Throws<IOException>(() => TextFile.ReplaceExisting(path, Encoding.UTF8.GetBytes("new"), original));
+                Assert.Equal("two", File.ReadAllText(path));
+
+                TextFile.ReplaceExisting(path, Encoding.UTF8.GetBytes("new"), replacement);
+                Assert.Equal("new", File.ReadAllText(path));
+                Assert.Single(Directory.GetFileSystemEntries(temp.Path));
             }
         }
     }

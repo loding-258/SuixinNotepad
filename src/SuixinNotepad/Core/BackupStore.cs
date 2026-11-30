@@ -29,7 +29,7 @@ namespace SuixinNotepad.Core
     /// <summary>
     /// 手动保存的备份。备份跟随 txt 的完整路径：同一路径的所有备份放在一个目录中，
     /// 目录名由文件名和路径哈希组成，目录内的 source.txt 记录原始路径。
-    /// 备份文件名即保存时间，按文件名排序就是时间顺序。
+    /// 备份文件名记录保存时间和同一毫秒内的顺序。
     /// </summary>
     internal sealed class BackupStore
     {
@@ -70,12 +70,12 @@ namespace SuixinNotepad.Core
             File.WriteAllText(Path.Combine(dir, SourceFileName), Path.GetFullPath(filePath), Encoding.UTF8);
 
             BackupEntry? latest = List(filePath).FirstOrDefault();
-            if (latest != null && latest.Size == content.Length && File.ReadAllBytes(latest.BackupPath).SequenceEqual(content))
+            if (latest != null && latest.Size == content.Length && Read(latest).SequenceEqual(content))
                 return false;
 
             DateTime now = clock();
             string target = UniqueBackupPath(dir, now);
-            File.WriteAllBytes(target, content);
+            TextFile.CreateNew(target, content);
             return true;
         }
 
@@ -85,17 +85,18 @@ namespace SuixinNotepad.Core
             string dir = GetDirectory(filePath);
             if (!Directory.Exists(dir)) return Array.Empty<BackupEntry>();
 
-            var entries = new List<BackupEntry>();
-            foreach (string path in Directory.GetFiles(dir, "*" + BackupExtension))
+            var entries = new List<(BackupEntry Entry, int Sequence)>();
+            foreach (string path in Directory.EnumerateFiles(dir, "*" + BackupExtension))
             {
-                if (TryParseTime(path, out DateTime savedAt))
-                    entries.Add(new BackupEntry(path, savedAt, new FileInfo(path).Length));
+                if (TryParseBackupName(path, out DateTime savedAt, out int sequence))
+                    entries.Add((new BackupEntry(path, savedAt, new FileInfo(path).Length), sequence));
             }
-            entries.Sort((a, b) => string.CompareOrdinal(Path.GetFileName(b.BackupPath), Path.GetFileName(a.BackupPath)));
-            return entries;
+            return entries.OrderByDescending(item => item.Entry.SavedAt)
+                          .ThenByDescending(item => item.Sequence)
+                          .Select(item => item.Entry).ToArray();
         }
 
-        public byte[] Read(BackupEntry entry) => File.ReadAllBytes(entry.BackupPath);
+        public byte[] Read(BackupEntry entry) => TextFile.ReadBytes(entry.BackupPath);
 
         /// <summary>
         /// 删除一年以前的备份，再把数量压到上限以内（删除最旧的）。返回删除的数量。
@@ -123,31 +124,57 @@ namespace SuixinNotepad.Core
         {
             string oldDir = GetDirectory(oldPath);
             string newDir = GetDirectory(newPath);
-            if (!Directory.Exists(oldDir) || string.Equals(oldDir, newDir, StringComparison.OrdinalIgnoreCase)) return;
+            if (!Directory.Exists(oldDir)) return;
+
+            if (string.Equals(oldDir, newDir, StringComparison.OrdinalIgnoreCase))
+            {
+                File.WriteAllText(Path.Combine(oldDir, SourceFileName), Path.GetFullPath(newPath), Encoding.UTF8);
+                return;
+            }
 
             Directory.CreateDirectory(newDir);
-            foreach (BackupEntry entry in List(oldPath))
+            File.WriteAllText(Path.Combine(newDir, SourceFileName), Path.GetFullPath(newPath), Encoding.UTF8);
+            IReadOnlyList<BackupEntry> entries = List(oldPath);
+            for (int i = entries.Count - 1; i >= 0; i--)
             {
+                BackupEntry entry = entries[i];
                 File.Move(entry.BackupPath, UniqueBackupPath(newDir, entry.SavedAt));
             }
-            File.WriteAllText(Path.Combine(newDir, SourceFileName), Path.GetFullPath(newPath), Encoding.UTF8);
-            Directory.Delete(oldDir, true);
+
+            string oldSource = Path.Combine(oldDir, SourceFileName);
+            if (Directory.EnumerateFileSystemEntries(oldDir).All(path => string.Equals(path, oldSource, StringComparison.OrdinalIgnoreCase)))
+            {
+                File.Delete(oldSource);
+                Directory.Delete(oldDir);
+            }
         }
 
         private static string UniqueBackupPath(string dir, DateTime time)
         {
             string stamp = time.ToString(TimeFormat, CultureInfo.InvariantCulture);
-            string path = Path.Combine(dir, stamp + BackupExtension);
-            for (int n = 2; File.Exists(path); n++)
-                path = Path.Combine(dir, stamp + "~" + n.ToString(CultureInfo.InvariantCulture) + BackupExtension);
-            return path;
+            int last = 0;
+            foreach (string path in Directory.EnumerateFiles(dir, stamp + "*" + BackupExtension))
+            {
+                if (TryParseBackupName(path, out _, out int sequence)) last = Math.Max(last, sequence);
+            }
+            if (last == 0) return Path.Combine(dir, stamp + BackupExtension);
+            if (last == int.MaxValue) throw new IOException("同一时间的存档编号已达上限。");
+            return Path.Combine(dir, stamp + "~" + (last + 1).ToString(CultureInfo.InvariantCulture) + BackupExtension);
         }
 
-        private static bool TryParseTime(string backupPath, out DateTime time)
+        private static bool TryParseBackupName(string backupPath, out DateTime time, out int sequence)
         {
+            time = default;
+            sequence = 1;
+            if (!string.Equals(Path.GetExtension(backupPath), BackupExtension, StringComparison.OrdinalIgnoreCase)) return false;
             string name = Path.GetFileNameWithoutExtension(backupPath);
             int tilde = name.IndexOf('~');
-            if (tilde >= 0) name = name.Substring(0, tilde);
+            if (tilde >= 0)
+            {
+                if (!int.TryParse(name.Substring(tilde + 1), NumberStyles.None, CultureInfo.InvariantCulture, out sequence) || sequence < 2)
+                    return false;
+                name = name.Substring(0, tilde);
+            }
             return DateTime.TryParseExact(name, TimeFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out time);
         }
 

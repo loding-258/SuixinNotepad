@@ -56,12 +56,29 @@ namespace SuixinNotepad.Core
         }
 
         /// <summary>读取文件身份，符号链接按其指向的文件计算；文件不存在或无法打开时返回 null。</summary>
-        public static FileId? Identify(string path)
+        public static FileId? Identify(string path) => TryReadInfo(path, out ByHandleFileInformation info)
+            ? GetIdentity(info) : (FileId?)null;
+
+        /// <summary>通过同一文件句柄读取身份、修改时间和长度，符号链接按实际文件计算。</summary>
+        public static FileStamp? ReadStamp(string path)
+        {
+            if (!TryReadInfo(path, out ByHandleFileInformation info) || (info.FileAttributes & (uint)FileAttributes.Directory) != 0 ||
+                info.LastWriteTime < 0 || info.LastWriteTime > DateTime.MaxValue.ToFileTimeUtc())
+                return null;
+
+            long length = ((long)info.FileSizeHigh << 32) | info.FileSizeLow;
+            return new FileStamp(DateTime.FromFileTimeUtc(info.LastWriteTime), length, GetIdentity(info));
+        }
+
+        private static FileId GetIdentity(ByHandleFileInformation info) =>
+            new FileId(info.VolumeSerialNumber, ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow, info.NumberOfLinks);
+
+        private static bool TryReadInfo(string path, out ByHandleFileInformation info)
         {
             using (SafeFileHandle handle = CreateFile(path, 0, FileShareAll, IntPtr.Zero, OpenExisting, FileFlagBackupSemantics, IntPtr.Zero))
             {
-                if (handle.IsInvalid || !GetFileInformationByHandle(handle, out ByHandleFileInformation info)) return null;
-                return new FileId(info.VolumeSerialNumber, ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow, info.NumberOfLinks);
+                info = default;
+                return !handle.IsInvalid && GetFileInformationByHandle(handle, out info);
             }
         }
 

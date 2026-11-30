@@ -74,6 +74,34 @@ namespace SuixinNotepad.Tests
         }
 
         [Fact]
+        public void 同一毫秒的存档按编号去重和清理()
+        {
+            string note = temp.File("n.txt");
+            int total = BackupStore.MaxCount + 2;
+            for (int i = 0; i < total; i++) store.Create(note, Bytes("v" + i));
+
+            Assert.False(store.Create(note, Bytes("v" + (total - 1))));
+            Assert.Equal(2, store.Cleanup(note));
+            Assert.True(store.Create(note, Bytes("v" + total)));
+
+            var contents = store.List(note).Select(e => Encoding.UTF8.GetString(store.Read(e)));
+            Assert.Equal(Enumerable.Range(2, total - 1).Reverse().Select(i => "v" + i), contents);
+        }
+
+        [Fact]
+        public void 旧版过大的存档仍可列出且读取时报告大小限制()
+        {
+            string note = temp.File("n.txt");
+            store.Create(note, Bytes("旧内容"));
+            string archive = Assert.Single(store.List(note)).BackupPath;
+            using (var stream = new FileStream(archive, FileMode.Open, FileAccess.Write))
+                stream.SetLength(TextFile.MaxFileSize + 1);
+
+            BackupEntry entry = Assert.Single(store.List(note));
+            Assert.Throws<FileTooLargeException>(() => store.Read(entry));
+        }
+
+        [Fact]
         public void 清理删除一年以前的备份()
         {
             string note = temp.File("n.txt");
@@ -139,6 +167,25 @@ namespace SuixinNotepad.Tests
             Assert.False(Directory.Exists(store.GetDirectory(oldPath)));
             var merged = store.List(newPath).Select(e => Encoding.UTF8.GetString(store.Read(e))).ToArray();
             Assert.Equal(new[] { "新1", "旧2", "旧1" }, merged);
+        }
+
+        [Fact]
+        public void 迁移保留同毫秒存档的顺序和原目录中的其他文件()
+        {
+            string oldPath = temp.File("old.txt");
+            string newPath = temp.File("new.txt");
+            store.Create(newPath, Bytes("已有存档"));
+            store.Create(oldPath, Bytes("第一份"));
+            store.Create(oldPath, Bytes("第二份"));
+            string extra = Path.Combine(store.GetDirectory(oldPath), "2026-10-17_09-00-00-000~副本.txt");
+            File.WriteAllText(extra, "手工保留的文件");
+
+            store.MoveHistory(oldPath, newPath);
+
+            Assert.Empty(store.List(oldPath));
+            Assert.Equal("手工保留的文件", File.ReadAllText(extra));
+            Assert.Equal(new[] { "第二份", "第一份", "已有存档" },
+                store.List(newPath).Select(e => Encoding.UTF8.GetString(store.Read(e))));
         }
     }
 }

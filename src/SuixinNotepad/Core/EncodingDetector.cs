@@ -36,7 +36,7 @@ namespace SuixinNotepad.Core
         {
             if (StartsWith(bytes, 0xEF, 0xBB, 0xBF)) return TextEncoding.Utf8Bom;
             // UTF-32 LE 的 BOM 以 UTF-16 LE 的 BOM 开头，先判断
-            if (StartsWith(bytes, 0xFF, 0xFE, 0x00, 0x00) && bytes.Length % 4 == 0) return TextEncoding.Utf32LE;
+            if (StartsWith(bytes, 0xFF, 0xFE, 0x00, 0x00)) return TextEncoding.Utf32LE;
             if (StartsWith(bytes, 0x00, 0x00, 0xFE, 0xFF)) return TextEncoding.Utf32BE;
             if (StartsWith(bytes, 0xFF, 0xFE)) return TextEncoding.Utf16LE;
             if (StartsWith(bytes, 0xFE, 0xFF)) return TextEncoding.Utf16BE;

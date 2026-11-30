@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Runtime.Serialization;
 using System.Text;
@@ -84,6 +85,19 @@ namespace SuixinNotepad.Tests
                 Assert.NotNull(broken);
                 Assert.False(File.Exists(path));
                 Assert.Equal("{\"Tabs\":null}", File.ReadAllText(broken!));
+            }
+        }
+
+        [Fact]
+        public void 配置位置是目录时报告读取错误()
+        {
+            using (var temp = new TempDir())
+            {
+                string path = temp.File("settings.json");
+                Directory.CreateDirectory(path);
+
+                Assert.Throws<UnauthorizedAccessException>(() =>
+                    JsonFile.LoadOrDefault(path, () => new AppSettings(), out _));
             }
         }
     }

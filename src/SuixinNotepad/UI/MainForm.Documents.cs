@@ -129,7 +129,7 @@ namespace SuixinNotepad.UI
         private string UniqueNotePath(string stem, string extension)
         {
             string path = Path.GetFullPath(Path.Combine(settings.NotesFolder, stem + extension));
-            for (int n = 2; File.Exists(path) || FindDocument(path) != null; n++)
+            for (int n = 2; File.Exists(path) || Directory.Exists(path) || FindDocument(path) != null; n++)
                 path = Path.GetFullPath(Path.Combine(settings.NotesFolder, stem + "-" + n.ToString(CultureInfo.InvariantCulture) + extension));
             return path;
         }
@@ -179,7 +179,7 @@ namespace SuixinNotepad.UI
                     if (answer != DialogResult.Yes) continue;
                     try
                     {
-                        TextFile.WriteAtomic(path, new byte[0]);
+                        TextFile.CreateNew(path, Array.Empty<byte>());
                     }
                     catch (Exception ex) when (IsFileError(ex))
                     {
@@ -245,6 +245,7 @@ namespace SuixinNotepad.UI
             if (!ActivateDocument(doc, closeOnFailure: true)) return;
             TrimTabs(doc);
             if (doc.Lossy) MessageBox.Show(this, LossyMessage(doc), AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            else if (!doc.IsDraft) ApplyLogStamp(doc);
         }
 
         private static string ReadOnlyHint(NoteDocument doc) =>
@@ -452,16 +453,26 @@ namespace SuixinNotepad.UI
         /// </summary>
         private void AutoName(NoteDocument doc)
         {
-            string? line = NoteNaming.CompletedFirstLine(doc.Editor!.GetText());
+            string text = doc.Editor!.GetText();
+            string? line = NoteNaming.CompletedFirstLine(text);
             if (line == null) return;
 
             string oldPath = doc.Path;
             FileStamp? onDisk = FileStamp.Of(oldPath);
-            if (onDisk != null && !onDisk.Equals(doc.DiskStamp)) return;
+            if (!Nullable.Equals(onDisk, doc.DiskStamp)) return;
             string target = UniqueNotePath(NoteNaming.ToFileStem(line), ".txt");
+            TextEncoding encoding = doc.Encoding;
             try
             {
-                if (onDisk != null) File.Move(oldPath, target);
+                if (onDisk == null)
+                {
+                    WriteText(target, text, doc, null, createDirectory: true, out encoding);
+                }
+                else
+                {
+                    VerifyFileStamp(oldPath, onDisk);
+                    File.Move(oldPath, target);
+                }
             }
             catch (Exception ex) when (IsFileError(ex))
             {
@@ -471,10 +482,10 @@ namespace SuixinNotepad.UI
 
             doc.Path = target;
             doc.Kind = NoteKind.Named;
-            if (onDisk != null) doc.DiskStamp = FileStamp.Of(target);
+            if (onDisk == null) CompleteWrite(doc, encoding);
+            else doc.DiskStamp = FileStamp.Of(target);
             AfterMove(doc, oldPath);
-            // 立即写出，保证会话中记录的文件存在
-            WriteDocument(doc);
+            if (onDisk != null) WriteDocument(doc);
         }
 
         /// <summary>文件已移到 doc.Path 之后：迁移存档历史和标签页历史，刷新标签并保存会话。</summary>
@@ -506,7 +517,7 @@ namespace SuixinNotepad.UI
         private void RememberInHistory(NoteDocument doc)
         {
             if (doc.LastViewed == DateTime.MinValue) return;
-            bool emptyDraft = doc.IsDraft && (doc.Editor != null ? doc.Editor.TextLength == 0 : !File.Exists(doc.Path));
+            bool emptyDraft = doc.IsDraft && (doc.Editor == null || doc.Editor.TextLength == 0) && !File.Exists(doc.Path);
             if (emptyDraft)
                 history.Remove(doc.Path);
             else
@@ -592,39 +603,36 @@ namespace SuixinNotepad.UI
             NoteEditor editor = doc.Editor ?? throw new InvalidOperationException("文档尚未载入：" + doc.Path);
             if (doc.Lossy) throw new InvalidOperationException("有损解码的文档不能写回：" + doc.Path);
 
-            FileStamp? onDisk = FileStamp.Of(doc.Path);
-            if (onDisk != null && !onDisk.Equals(doc.DiskStamp))
-            {
-                if (askingExternalChange)
-                    return Fail(doc, "文件已被其他程序修改，等待确认是否覆盖");
-                if (!KeepLocalAfterExternalChange(doc, onDisk.Value, out byte[]? reloaded))
-                    return reloaded ?? Fail(doc, "文件已被其他程序修改，且无法重新载入");
-            }
-
-            string text = editor.GetText();
-            if (!force && doc.IsDraft && text.Length == 0 && onDisk == null)
-            {
-                doc.Dirty = false;
-                return new byte[0];
-            }
-
-            byte[] bytes;
             try
             {
-                bytes = TextFile.Encode(text, doc.Encoding, doc.LineEnding);
-            }
-            catch (UnrepresentableTextException)
-            {
-                ShowMessage("“" + doc.Title + "”包含 " + doc.Encoding.Name + " 无法表示的字符，已改用 UTF-8 保存");
-                doc.Encoding = TextEncoding.Utf8;
-                bytes = TextFile.Encode(text, doc.Encoding, doc.LineEnding);
-                if (doc == active) UpdateStatus();
-            }
+                FileStamp? onDisk = FileStamp.Of(doc.Path);
+                if (onDisk != null && !onDisk.Equals(doc.DiskStamp))
+                {
+                    if (askingExternalChange)
+                        return Fail(doc, "文件已被其他程序修改，等待确认是否覆盖");
+                    if (!KeepLocalAfterExternalChange(doc, onDisk.Value, out byte[]? reloaded))
+                        return reloaded ?? Fail(doc, "文件已被其他程序修改，且无法重新载入");
+                }
 
-            try
-            {
-                if (doc.Managed) Directory.CreateDirectory(Path.GetDirectoryName(doc.Path)!);
-                TextFile.WriteAtomic(doc.Path, bytes);
+                if (!doc.Dirty && onDisk != null)
+                {
+                    // 未编辑的文件直接存档原始字节，保留混用的换行符等细节。
+                    byte[] original = ReadUnchangedFile(doc.Path, onDisk);
+                    ClearSaveError(doc);
+                    return original;
+                }
+
+                string text = editor.GetText();
+                if (!force && doc.IsDraft && text.Length == 0 && onDisk == null)
+                {
+                    doc.Dirty = false;
+                    ClearSaveError(doc);
+                    return Array.Empty<byte>();
+                }
+
+                byte[] bytes = WriteText(doc.Path, text, doc, onDisk, doc.Managed, out TextEncoding encoding);
+                CompleteWrite(doc, encoding);
+                return bytes;
             }
             catch (Exception ex) when (IsFileError(ex))
             {
@@ -632,15 +640,68 @@ namespace SuixinNotepad.UI
                 ShowMessage("无法保存“" + doc.Title + "”：" + ex.Message);
                 return null;
             }
+        }
 
+        private static byte[] ReadUnchangedFile(string path, FileStamp? expected)
+        {
+            byte[] bytes = TextFile.ReadBytes(path);
+            VerifyFileStamp(path, expected);
+            return bytes;
+        }
+
+        private static void VerifyFileStamp(string path, FileStamp? expected)
+        {
+            if (!Nullable.Equals(expected, FileStamp.Of(path)))
+                throw new IOException("文件在操作期间已变化，请重试：" + path);
+        }
+
+        private static byte[] WriteText(string path, string text, NoteDocument doc, FileStamp? expected,
+            bool createDirectory, out TextEncoding encoding)
+        {
+            encoding = doc.Encoding;
+            byte[] bytes;
+            try
+            {
+                bytes = TextFile.Encode(text, encoding, doc.LineEnding);
+            }
+            catch (UnrepresentableTextException)
+            {
+                encoding = TextEncoding.Utf8;
+                bytes = TextFile.Encode(text, encoding, doc.LineEnding);
+            }
+
+            WriteBytes(path, bytes, expected, createDirectory);
+            return bytes;
+        }
+
+        private static void WriteBytes(string path, byte[] bytes, FileStamp? expected, bool createDirectory)
+        {
+            if (createDirectory) Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            VerifyFileStamp(path, expected);
+            if (expected == null) TextFile.CreateNew(path, bytes);
+            else TextFile.ReplaceExisting(path, bytes, expected.Value);
+        }
+
+        private void CompleteWrite(NoteDocument doc, TextEncoding encoding)
+        {
             doc.DiskStamp = FileStamp.Of(doc.Path);
             doc.Dirty = false;
+            if (doc.Encoding != encoding)
+            {
+                ShowMessage("“" + doc.Title + "”包含 " + doc.Encoding.Name + " 无法表示的字符，已改用 UTF-8 保存");
+                doc.Encoding = encoding;
+                if (doc == active) UpdateStatus();
+            }
+            ClearSaveError(doc);
+        }
+
+        private void ClearSaveError(NoteDocument doc)
+        {
             if (doc.SaveError != null)
             {
                 doc.SaveError = null;
                 UpdateTab(doc);
             }
-            return bytes;
         }
 
         private byte[]? Fail(NoteDocument doc, string error)
@@ -664,8 +725,8 @@ namespace SuixinNotepad.UI
                 MessageBox.Show(this, "无法保存“" + doc.Path + "”：\r\n" + doc.SaveError, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return false;
             }
-            ReportArchive(doc, bytes, keepBackup);
-            return true;
+            bool archived = ReportArchive(doc, bytes, keepBackup);
+            return keepBackup == null || archived;
         }
 
         /// <summary>按设置给刚写入的内容存档并清理。返回存档失败的原因；成功或没有开启存档时返回 null。</summary>
@@ -685,13 +746,16 @@ namespace SuixinNotepad.UI
             }
         }
 
-        private void ReportArchive(NoteDocument doc, byte[] bytes, string? keepBackup = null)
+        private bool ReportArchive(NoteDocument doc, byte[] bytes, string? keepBackup = null)
         {
             string? error = Archive(doc, bytes, keepBackup, out bool created);
             if (error != null)
+            {
                 MessageBox.Show(this, "文件已保存，但存档失败：" + error, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
-            else
-                ShowMessage(created ? "已保存并存档" : "已保存");
+                return false;
+            }
+            ShowMessage(created ? "已保存并存档" : "已保存");
+            return true;
         }
 
         private void ManualSave()
@@ -746,7 +810,15 @@ namespace SuixinNotepad.UI
             })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                target = FilePath.Normalize(dialog.FileName);
+                try
+                {
+                    target = FilePath.Normalize(dialog.FileName);
+                }
+                catch (Exception ex) when (IsFileError(ex))
+                {
+                    MessageBox.Show(this, "无法使用这个文件路径：" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
             }
 
             if (FilePath.SameFile(target, doc.Path))
@@ -761,45 +833,58 @@ namespace SuixinNotepad.UI
             }
 
             string oldPath = doc.Path;
-            NoteKind oldKind = doc.Kind;
-            LossReason oldReason = doc.LossReason;
             FileStamp? oldStamp = doc.DiskStamp;
-            doc.Path = target;
-            doc.Kind = NoteKind.File;
-            doc.LossReason = LossReason.None;
-            // 用户已在对话框中确认覆盖目标文件，不再当作外部修改
-            doc.DiskStamp = FileStamp.Of(target);
-            byte[]? bytes = WriteDocument(doc, force: true);
-            if (bytes == null)
+            bool managed = doc.Managed;
+            bool lossy = doc.Lossy;
+            byte[] bytes;
+            TextEncoding encoding = doc.Encoding;
+            try
             {
-                string error = doc.SaveError ?? "";
-                doc.Path = oldPath;
-                doc.Kind = oldKind;
-                doc.LossReason = oldReason;
-                doc.DiskStamp = oldStamp;
-                doc.SaveError = null;
-                UpdateTab(doc);
-                MessageBox.Show(this, "无法保存到“" + target + "”：\r\n" + error, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                FileStamp? targetStamp = FileStamp.Of(target);
+                if (!doc.Dirty && !lossy && oldStamp != null && oldStamp.Equals(FileStamp.Of(oldPath)))
+                {
+                    bytes = ReadUnchangedFile(oldPath, oldStamp);
+                    WriteBytes(target, bytes, targetStamp, createDirectory: false);
+                }
+                else
+                {
+                    bytes = WriteText(target, doc.Editor!.GetText(), doc, targetStamp, createDirectory: false, out encoding);
+                }
+            }
+            catch (Exception ex) when (IsFileError(ex))
+            {
+                MessageBox.Show(this, "无法保存到“" + target + "”：\r\n" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
-            doc.Editor!.ReadOnly = false;
-            if (oldKind != NoteKind.File)
+            bool moved = managed && !lossy;
+            string? moveError = null;
+            if (moved)
             {
-                // 程序管理的笔记移到用户指定的位置：原文件删除，存档历史和标签页历史随之迁移
-                AfterMove(doc, oldPath);
                 try
                 {
-                    if (File.Exists(oldPath)) File.Delete(oldPath);
+                    VerifyFileStamp(oldPath, oldStamp);
+                    if (oldStamp != null) File.Delete(oldPath);
                 }
                 catch (Exception ex) when (IsFileError(ex))
                 {
-                    MessageBox.Show(this, "已另存为“" + target + "”，但删除原文件时出错：" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    moved = false;
+                    moveError = ex.Message;
                 }
+            }
+
+            if (!moved) RememberInHistory(doc);
+            doc.Path = target;
+            doc.Kind = NoteKind.File;
+            doc.LossReason = LossReason.None;
+            doc.Editor!.ReadOnly = false;
+            CompleteWrite(doc, encoding);
+            if (moved)
+            {
+                AfterMove(doc, oldPath);
             }
             else
             {
-                // 用户自己的文件另存为后原文件保留，新文件另记一条历史
                 doc.RefreshTitle();
                 MarkViewed(doc);
                 UpdateTab(doc);
@@ -807,6 +892,9 @@ namespace SuixinNotepad.UI
                 SaveSession();
             }
             ReportArchive(doc, bytes);
+            if (moveError != null)
+                MessageBox.Show(this, "已另存为“" + target + "”，原文件保留在“" + oldPath + "”。\r\n" + moveError,
+                    AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
         }
 
         private void Rename(NoteDocument? doc)
@@ -828,7 +916,16 @@ namespace SuixinNotepad.UI
             if (name == null) return;
 
             // 只改大小写也是重命名，所以按区分大小写比较
-            string target = Path.GetFullPath(Path.Combine(dir, name.Trim()));
+            string target;
+            try
+            {
+                target = Path.GetFullPath(Path.Combine(dir, name.Trim()));
+            }
+            catch (Exception ex) when (IsFileError(ex))
+            {
+                MessageBox.Show(this, "无法重命名：" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
             if (target == doc.Path) return;
             if (doc.Dirty && WriteDocument(doc) == null)
             {
@@ -843,12 +940,13 @@ namespace SuixinNotepad.UI
                 {
                     File.Move(oldPath, target);
                 }
-                else
+                else if (doc.IsDraft && doc.DiskStamp == null)
                 {
                     // 还没写入过的空白记事本：在新位置建立文件，标签才有确定的文件可以恢复
                     Directory.CreateDirectory(dir);
-                    TextFile.WriteAtomic(target, TextFile.Encode(doc.Editor?.GetText() ?? "", doc.Encoding, doc.LineEnding));
+                    TextFile.CreateNew(target, TextFile.Encode(doc.Editor?.GetText() ?? "", doc.Encoding, doc.LineEnding));
                 }
+                else throw new FileNotFoundException("找不到文件。", oldPath);
             }
             catch (Exception ex) when (IsFileError(ex))
             {
@@ -892,8 +990,9 @@ namespace SuixinNotepad.UI
         private void CloseTabsWhere(Func<int, bool> predicate)
         {
             NoteDocument? keep = TabMenuDocument;
+            if (keep == null) return;
             NoteDocument[] targets = docs.Where((d, i) => predicate(i)).ToArray();
-            if (keep != null && active != null && targets.Contains(active) && !ActivateDocument(keep)) return;
+            if (active != null && targets.Contains(active) && !ActivateDocument(keep)) return;
             foreach (NoteDocument doc in targets)
             {
                 int index = docs.IndexOf(doc);
@@ -948,23 +1047,35 @@ namespace SuixinNotepad.UI
         /// </summary>
         private void RetireDocument(NoteDocument doc)
         {
-            bool exists = File.Exists(doc.Path);
-            bool empty = doc.Editor != null ? doc.Editor.TextLength == 0 : !exists || new FileInfo(doc.Path).Length == 0;
-            if (!doc.Managed || !empty)
+            if (!doc.Managed || doc.Lossy || doc.Dirty || (doc.Editor != null && doc.Editor.TextLength > 0))
             {
                 RememberInHistory(doc);
                 return;
             }
             try
             {
-                if (exists) File.Delete(doc.Path);
-                history.Remove(doc.Path);
+                FileStamp? onDisk = FileStamp.Of(doc.Path);
+                if (onDisk == null)
+                {
+                    if (doc.Editor != null && doc.DiskStamp == null)
+                    {
+                        history.Remove(doc.Path);
+                        return;
+                    }
+                }
+                else if (doc.Editor == null ? onDisk.Value.Length == 0 : onDisk.Equals(doc.DiskStamp))
+                {
+                    VerifyFileStamp(doc.Path, onDisk);
+                    File.Delete(doc.Path);
+                    history.Remove(doc.Path);
+                    return;
+                }
             }
             catch (Exception ex) when (IsFileError(ex))
             {
                 Trace.WriteLine("删除空白记事本失败：" + ex.Message);
-                RememberInHistory(doc);
             }
+            RememberInHistory(doc);
         }
 
         /// <summary>
@@ -983,8 +1094,10 @@ namespace SuixinNotepad.UI
                 string original = doc.Path;
                 NoteKind oldKind = doc.Kind;
                 FileStamp? oldStamp = doc.DiskStamp;
-                doc.Path = UniqueNotePath("恢复-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" +
-                    Path.GetFileNameWithoutExtension(original), Path.GetExtension(original));
+                string stem = "恢复-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" +
+                    Path.GetFileNameWithoutExtension(original);
+                string extension = Path.GetExtension(original);
+                doc.Path = UniqueNotePath(NoteNaming.ToFileStem(stem), extension.Length <= 16 ? extension : ".txt");
                 doc.Kind = NoteKind.Named;
                 doc.DiskStamp = null;
                 if (WriteDocument(doc, force: true) != null)
@@ -998,6 +1111,7 @@ namespace SuixinNotepad.UI
                     doc.Path = original;
                     doc.Kind = oldKind;
                     doc.DiskStamp = oldStamp;
+                    UpdateTab(doc);
                     lost.Add(original);
                 }
             }
@@ -1051,10 +1165,12 @@ namespace SuixinNotepad.UI
         private void RestoreBackup(NoteDocument doc, BackupEntry entry)
         {
             if (!ActivateDocument(doc)) return;
+            byte[] bytes;
             DecodedText decoded;
             try
             {
-                decoded = TextFile.Decode(backups.Read(entry), doc.EncodingForced ? doc.Encoding : null);
+                bytes = backups.Read(entry);
+                decoded = TextFile.Decode(bytes, doc.EncodingForced ? doc.Encoding : null);
             }
             catch (Exception ex) when (IsFileError(ex))
             {
@@ -1072,30 +1188,42 @@ namespace SuixinNotepad.UI
                 return;
             }
 
-            bool wasLossy = doc.Lossy;
             // 恢复前的保存会触发清理，要恢复的这份存档不能被清理掉
-            if (!(wasLossy ? ArchiveRawFile(doc) : SaveManually(doc, entry.BackupPath))) return;
+            if (!doc.Lossy && !SaveManually(doc, entry.BackupPath)) return;
+            bool wasLossy = doc.Lossy;
+            if (wasLossy && !ArchiveRawFile(doc)) return;
+
+            try
+            {
+                WriteBytes(doc.Path, bytes, doc.DiskStamp, doc.Managed);
+            }
+            catch (Exception ex) when (IsFileError(ex))
+            {
+                Fail(doc, ex.Message);
+                MessageBox.Show(this, "无法恢复“" + doc.Path + "”：" + ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                return;
+            }
 
             NoteEditor editor = doc.Editor!;
+            suppressTextEvents = true;
+            try
+            {
+                editor.ReadOnly = false;
+                if (wasLossy) editor.SetText(decoded.Text);
+                else editor.ReplaceAllUndoable(decoded.Text);
+            }
+            finally
+            {
+                suppressTextEvents = false;
+            }
             ApplyDecoded(doc, editor, decoded);
-            if (wasLossy)
-            {
-                editor.SetText(decoded.Text);
-                doc.Dirty = true;
-            }
-            else
-            {
-                editor.ReplaceAllUndoable(decoded.Text);
-            }
+            CompleteWrite(doc, decoded.Encoding);
             editor.Select(0, 0);
             editor.ScrollToCaret();
-            if (WriteDocument(doc) == null)
-            {
-                MessageBox.Show(this, "无法保存“" + doc.Path + "”：" + doc.SaveError, AppName, MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
             doc.RefreshTitle();
             UpdateTab(doc);
             UpdateStatus();
+            SaveSession();
             ShowMessage("已恢复到 " + entry.SavedAt.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture) + " 的存档");
         }
 
@@ -1104,7 +1232,10 @@ namespace SuixinNotepad.UI
         {
             try
             {
-                if (File.Exists(doc.Path)) backups.Create(doc.Path, TextFile.ReadBytes(doc.Path));
+                FileStamp? stamp = FileStamp.Of(doc.Path);
+                byte[] bytes = ReadUnchangedFile(doc.Path, stamp);
+                backups.Create(doc.Path, bytes);
+                doc.DiskStamp = stamp;
                 return true;
             }
             catch (Exception ex) when (IsFileError(ex))

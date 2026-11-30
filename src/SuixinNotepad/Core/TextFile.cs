@@ -14,26 +14,30 @@ namespace SuixinNotepad.Core
     /// <summary>文件在磁盘上的状态，用于判断文件是否被外部程序修改。</summary>
     internal readonly struct FileStamp : IEquatable<FileStamp>
     {
-        public FileStamp(DateTime lastWriteUtc, long length)
+        public FileStamp(DateTime lastWriteUtc, long length, FileId? identity = null)
         {
             LastWriteUtc = lastWriteUtc;
             Length = length;
+            Identity = identity;
         }
 
         public DateTime LastWriteUtc { get; }
         public long Length { get; }
+        private FileId? Identity { get; }
 
         /// <summary>读取文件当前状态；文件不存在时返回 null。</summary>
         public static FileStamp? Of(string path)
         {
             var info = new FileInfo(path);
+            FileStamp? stamp = FilePath.ReadStamp(info.FullName);
+            if (stamp.HasValue) return stamp;
             if (!info.Exists) return null;
             return new FileStamp(info.LastWriteTimeUtc, info.Length);
         }
 
-        public bool Equals(FileStamp other) => LastWriteUtc == other.LastWriteUtc && Length == other.Length;
+        public bool Equals(FileStamp other) => LastWriteUtc == other.LastWriteUtc && Length == other.Length && Nullable.Equals(Identity, other.Identity);
         public override bool Equals(object? obj) => obj is FileStamp other && Equals(other);
-        public override int GetHashCode() => LastWriteUtc.GetHashCode() ^ Length.GetHashCode();
+        public override int GetHashCode() => LastWriteUtc.GetHashCode() ^ Length.GetHashCode() ^ Identity.GetHashCode();
     }
 
     /// <summary>解码后的文本。Text 中的换行统一为 '\n'。</summary>
@@ -74,7 +78,7 @@ namespace SuixinNotepad.Core
     internal sealed class FileTooLargeException : IOException
     {
         public FileTooLargeException(long size)
-            : base("文件有 " + (size / 1024 / 1024) + " MB，超过了能打开的上限 " + (TextFile.MaxFileSize / 1024 / 1024) + " MB。") { }
+            : base("文件大小为 " + size.ToString("N0") + " 字节，超过 " + (TextFile.MaxFileSize / 1024 / 1024) + " MB 上限。") { }
     }
 
     internal static class TextFile
@@ -142,22 +146,20 @@ namespace SuixinNotepad.Core
         public static byte[] Encode(string text, TextEncoding encoding, LineEnding lineEnding)
         {
             string body = ApplyLineEnding(NormalizeNewlines(text), lineEnding);
-            byte[] content;
+            byte[] preamble = encoding.Preamble;
             try
             {
-                content = encoding.Writer.GetBytes(body);
+                long size = (long)encoding.Writer.GetByteCount(body) + preamble.Length;
+                if (size > MaxFileSize) throw new FileTooLargeException(size);
+                var result = new byte[size];
+                Buffer.BlockCopy(preamble, 0, result, 0, preamble.Length);
+                encoding.Writer.GetBytes(body, 0, body.Length, result, preamble.Length);
+                return result;
             }
             catch (EncoderFallbackException)
             {
                 throw new UnrepresentableTextException(encoding);
             }
-
-            byte[] preamble = encoding.Preamble;
-            if (preamble.Length == 0) return content;
-            var result = new byte[preamble.Length + content.Length];
-            Buffer.BlockCopy(preamble, 0, result, 0, preamble.Length);
-            Buffer.BlockCopy(content, 0, result, preamble.Length, content.Length);
-            return result;
         }
 
         /// <summary>重新编码后逐字节比较。解码时被替换为 U+FFFD 的字节无法还原，比较必然不等。</summary>
@@ -183,58 +185,81 @@ namespace SuixinNotepad.Core
         /// 目标是符号链接时替换它指向的文件。以下情况无法替换，只能直接覆盖原文件：
         /// 文件有多个硬链接（替换会断开链接）、目录不允许新建文件但文件本身可写、文件系统不支持替换。
         /// </summary>
-        public static void WriteAtomic(string path, byte[] bytes)
+        public static void WriteAtomic(string path, byte[] bytes) => WriteAtomic(path, bytes, overwrite: true, expected: null);
+
+        /// <summary>写入一个新文件；若目标已经存在，保留它并抛出异常。</summary>
+        public static void CreateNew(string path, byte[] bytes) => WriteAtomic(path, bytes, overwrite: false, expected: null);
+
+        /// <summary>替换前再次检查文件状态，避免覆盖写入临时文件期间发生的修改。</summary>
+        public static void ReplaceExisting(string path, byte[] bytes, FileStamp expected) => WriteAtomic(path, bytes, overwrite: true, expected);
+
+        private static void WriteAtomic(string path, byte[] bytes, bool overwrite, FileStamp? expected)
         {
-            string target = File.Exists(path) ? FilePath.ResolveLinks(path) : Path.GetFullPath(path);
-            bool exists = File.Exists(target);
+            string original = Path.GetFullPath(path);
+            bool exists = expected.HasValue || (overwrite && File.Exists(original));
+            string target = exists ? FilePath.ResolveLinks(original) : original;
             if (exists && FilePath.Identify(target) is FileId id && id.Links > 1)
             {
-                WriteInPlace(target, bytes);
+                WriteInPlace(target, bytes, original, expected);
                 return;
             }
 
             // 临时文件名保持很短，原文件名接近 255 个字符时也不会超长
             string temp = Path.Combine(Path.GetDirectoryName(target)!, "~sx" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".tmp");
+            bool tempCreated = false;
             try
             {
                 try
                 {
                     using (var fs = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
                     {
+                        tempCreated = true;
                         fs.Write(bytes, 0, bytes.Length);
                     }
                 }
-                catch (UnauthorizedAccessException) when (exists)
+                catch (UnauthorizedAccessException) when (exists && !tempCreated)
                 {
-                    WriteInPlace(target, bytes);
+                    WriteInPlace(target, bytes, original, expected);
                     return;
                 }
 
                 if (!exists)
                 {
                     File.Move(temp, target);
+                    tempCreated = false;
                     return;
                 }
+                VerifyExpectedStamp(original, target, expected);
                 try
                 {
                     File.Replace(temp, target, null, true);
+                    tempCreated = false;
                 }
                 catch (IOException ex) when (ReplaceUnsupported(ex))
                 {
-                    WriteInPlace(target, bytes);
+                    WriteInPlace(target, bytes, original, expected);
                 }
             }
             finally
             {
-                if (File.Exists(temp)) File.Delete(temp);
+                if (tempCreated) File.Delete(temp);
             }
         }
 
+        private static void VerifyExpectedStamp(string original, string target, FileStamp? expected)
+        {
+            if (!expected.HasValue) return;
+            if (!Nullable.Equals(expected, FileStamp.Of(original)) ||
+                (!string.Equals(original, target, StringComparison.OrdinalIgnoreCase) && !Nullable.Equals(expected, FileStamp.Of(target))))
+                throw new IOException("文件在操作期间已变化，请重试：" + original);
+        }
+
         /// <summary>直接覆盖已有文件的内容，文件本身（硬链接、权限、属性）保持不变。</summary>
-        private static void WriteInPlace(string path, byte[] bytes)
+        private static void WriteInPlace(string path, byte[] bytes, string original, FileStamp? expected)
         {
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read))
             {
+                VerifyExpectedStamp(original, path, expected);
                 fs.Write(bytes, 0, bytes.Length);
                 fs.SetLength(bytes.Length);
                 fs.Flush(true);

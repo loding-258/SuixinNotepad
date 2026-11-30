@@ -23,7 +23,7 @@ namespace SuixinNotepad.UI
         private readonly TextBox replaceBox = new TextBox { Width = Dpi.Scale(240), Anchor = AnchorStyles.Left | AnchorStyles.Right };
         private readonly Label replaceLabel = MakeLabel("替换为(&P):");
         private readonly CheckBox matchCase = new CheckBox { Text = "区分大小写(&C)", AutoSize = true };
-        private readonly CheckBox wrapAround = new CheckBox { Text = "循环(&R)", AutoSize = true };
+        private readonly CheckBox wrapAround = new CheckBox { Text = "循环(&W)", AutoSize = true };
         private readonly RadioButton up = new RadioButton { Text = "向上(&U)", AutoSize = true };
         private readonly RadioButton down = new RadioButton { Text = "向下(&D)", AutoSize = true, Checked = true };
         private readonly GroupBox direction = new GroupBox { Text = "方向", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };

@@ -133,6 +133,8 @@ begin
     if not CheckForMutexes('{#AppMutexName}') and not AppExeInUse() then Exit;
     Sleep(250);
   end;
+  if CheckForMutexes('{#AppMutexName}') or AppExeInUse() then
+    Result := '无法替换随心记事本程序文件。请关闭正在运行的程序后重试。';
 end;
 
 function InitializeSetup(): Boolean;

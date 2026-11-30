@@ -56,6 +56,7 @@ namespace SuixinNotepad.UI
         private readonly List<Tab> tabs = new List<Tab>();
         private readonly List<Rectangle> tabRects = new List<Rectangle>();
         private readonly ToolTip toolTip = new ToolTip { InitialDelay = 600, ReshowDelay = 200 };
+        private Rectangle tabArea;
         private Rectangle plusRect;
         private int selectedIndex = -1;
         private int hoverIndex = -1;
@@ -64,8 +65,11 @@ namespace SuixinNotepad.UI
         private int scrollOffset;
         private int maxScroll;
         private int dragIndex = -1;
-        private Point dragStart;
+        private int dragStartX;
+        private int dragOffset;
         private bool dragging;
+        private Tab? closePressed;
+        private MouseButtons closeButton;
         private string currentToolTip = "";
 
         public TabStrip()
@@ -105,7 +109,7 @@ namespace SuixinNotepad.UI
         {
             tabs.Insert(index, tab);
             if (selectedIndex >= index) selectedIndex++;
-            CancelDrag();
+            ClearPress();
             RefreshTabs();
         }
 
@@ -116,14 +120,16 @@ namespace SuixinNotepad.UI
             if (selectedIndex == index) selectedIndex = -1;
             else if (selectedIndex > index) selectedIndex--;
             hoverIndex = -1;
-            CancelDrag();
+            ClearPress();
             RefreshTabs();
         }
 
-        private void CancelDrag()
+        private void ClearPress()
         {
             dragIndex = -1;
             dragging = false;
+            closePressed = null;
+            closeButton = MouseButtons.None;
         }
 
         /// <summary>修改标签内容后调用以重绘。</summary>
@@ -188,18 +194,17 @@ namespace SuixinNotepad.UI
                 x += widths[i];
             }
 
-            int plusX = Math.Min(x, left + available) + Dpi.Scale(4);
+            tabArea = new Rectangle(left, top, Math.Min(total, available), height);
+            int plusX = tabArea.Right + Dpi.Scale(4);
             plusRect = new Rectangle(plusX, top + Dpi.Scale(3), Dpi.Scale(28), height - Dpi.Scale(8));
         }
 
         private void EnsureVisible(int index)
         {
             if (index < 0 || index >= tabRects.Count) return;
-            int left = Dpi.Scale(6);
-            int right = plusRect.Left - Dpi.Scale(4);
             Rectangle r = tabRects[index];
-            if (r.Left < left) scrollOffset -= left - r.Left;
-            else if (r.Right > right) scrollOffset += r.Right - right;
+            if (r.Left < tabArea.Left) scrollOffset -= tabArea.Left - r.Left;
+            else if (r.Right > tabArea.Right) scrollOffset += r.Right - tabArea.Right;
             scrollOffset = Math.Max(0, Math.Min(scrollOffset, maxScroll));
             LayoutTabs();
             Invalidate();
@@ -213,10 +218,10 @@ namespace SuixinNotepad.UI
 
         private int HitTab(Point p)
         {
-            int clipRight = plusRect.Left;
+            if (!tabArea.Contains(p)) return -1;
             for (int i = 0; i < tabRects.Count; i++)
             {
-                if (tabRects[i].Contains(p) && p.X < clipRight) return i;
+                if (tabRects[i].Contains(p)) return i;
             }
             return -1;
         }
@@ -227,20 +232,20 @@ namespace SuixinNotepad.UI
             g.Clear(BarColor);
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            int clipRight = plusRect.Left - Dpi.Scale(2);
             using (var border = new Pen(BorderColor))
             {
                 g.SmoothingMode = SmoothingMode.None;
                 g.DrawLine(border, 0, Height - 1, Width, Height - 1);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
 
-                g.SetClip(new Rectangle(0, 0, Math.Max(0, clipRight), Height));
+                GraphicsState state = g.Save();
+                g.SetClip(tabArea, CombineMode.Intersect);
                 for (int i = 0; i < tabs.Count; i++)
                 {
                     if (i != selectedIndex) PaintTab(g, i, border);
                 }
                 if (selectedIndex >= 0) PaintTab(g, selectedIndex, border);
-                g.ResetClip();
+                g.Restore(state);
             }
 
             PaintPlus(g);
@@ -273,7 +278,8 @@ namespace SuixinNotepad.UI
             var textRect = new Rectangle(r.X + Dpi.Scale(12), r.Y, close.Left - r.X - Dpi.Scale(14), r.Height);
             Color color = tabs[i].Error ? ErrorColor : TextColor;
             TextRenderer.DrawText(g, tabs[i].Text, Font, textRect, color,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
+                TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
 
             if (selected || hover)
             {
@@ -338,11 +344,11 @@ namespace SuixinNotepad.UI
 
             if (dragIndex >= 0 && dragIndex < tabs.Count && e.Button == MouseButtons.Left)
             {
-                if (!dragging && Math.Abs(e.X - dragStart.X) > SystemInformation.DragSize.Width) dragging = true;
+                if (!dragging && Math.Abs(e.X - dragStartX) > SystemInformation.DragSize.Width) dragging = true;
                 if (dragging)
                 {
-                    int target = HitTab(new Point(e.X, tabRects[dragIndex].Top + 1));
-                    if (target >= 0 && target != dragIndex)
+                    int target = DragTarget(e.X);
+                    if (target != dragIndex)
                     {
                         int from = dragIndex;
                         Tab tab = tabs[from];
@@ -379,6 +385,21 @@ namespace SuixinNotepad.UI
             }
         }
 
+        private int DragTarget(int mouseX)
+        {
+            // 保留按下时在标签内的位置，用拖动标签的中心越过相邻标签的中心来换位。
+            // 宽度不同时，换位后鼠标可能仍指向原来的标签，不能用鼠标命中直接决定换位。
+            int center = mouseX - dragOffset + tabRects[dragIndex].Width / 2;
+            int target = dragIndex;
+            while (target > 0 && tabRects[target - 1].Right > tabArea.Left &&
+                   center < tabRects[target - 1].Left + tabRects[target - 1].Width / 2)
+                target--;
+            while (target < tabRects.Count - 1 && tabRects[target + 1].Left < tabArea.Right &&
+                   center > tabRects[target + 1].Left + tabRects[target + 1].Width / 2)
+                target++;
+            return target;
+        }
+
         protected override void OnMouseLeave(EventArgs e)
         {
             base.OnMouseLeave(e);
@@ -392,26 +413,31 @@ namespace SuixinNotepad.UI
         {
             base.OnMouseDown(e);
             // 上一次按下后若弹出过提示框，MouseUp 没有送到这里，拖动状态要在新的按下时清掉
-            CancelDrag();
-            int hit = HitTab(e.Location);
-            if (e.Button == MouseButtons.Left)
+            ClearPress();
+            if (e.Button == MouseButtons.Left && plusRect.Contains(e.Location))
             {
-                if (plusRect.Contains(e.Location))
-                {
-                    NewTabRequested?.Invoke(this, EventArgs.Empty);
-                    return;
-                }
-                if (hit >= 0 && !CloseRect(tabRects[hit]).Contains(e.Location))
-                {
-                    dragIndex = hit;
-                    dragStart = e.Location;
-                    dragging = false;
-                    TabClicked?.Invoke(this, new TabIndexEventArgs(hit, e.Location));
-                }
+                NewTabRequested?.Invoke(this, EventArgs.Empty);
+                return;
             }
-            else if (e.Button == MouseButtons.Right && hit >= 0)
+
+            int hit = HitTab(e.Location);
+            if (hit < 0) return;
+            switch (e.Button)
             {
-                TabRightClicked?.Invoke(this, new TabIndexEventArgs(hit, e.Location));
+                case MouseButtons.Left when !CloseRect(tabRects[hit]).Contains(e.Location):
+                    dragIndex = hit;
+                    dragStartX = e.X;
+                    dragOffset = e.X - tabRects[hit].Left;
+                    TabClicked?.Invoke(this, new TabIndexEventArgs(hit, e.Location));
+                    break;
+                case MouseButtons.Left:
+                case MouseButtons.Middle:
+                    closePressed = tabs[hit];
+                    closeButton = e.Button;
+                    break;
+                case MouseButtons.Right:
+                    TabRightClicked?.Invoke(this, new TabIndexEventArgs(hit, e.Location));
+                    break;
             }
         }
 
@@ -419,13 +445,18 @@ namespace SuixinNotepad.UI
         {
             base.OnMouseUp(e);
             int hit = HitTab(e.Location);
-            if (e.Button == MouseButtons.Left && !dragging && hit >= 0 && CloseRect(tabRects[hit]).Contains(e.Location))
+            bool close = hit >= 0 && closePressed == tabs[hit] && closeButton == e.Button &&
+                         (e.Button == MouseButtons.Middle || CloseRect(tabRects[hit]).Contains(e.Location));
+            ClearPress();
+            if (close)
                 CloseRequested?.Invoke(this, new TabIndexEventArgs(hit, e.Location));
-            else if (e.Button == MouseButtons.Middle && hit >= 0)
-                CloseRequested?.Invoke(this, new TabIndexEventArgs(hit, e.Location));
-            CancelDrag();
         }
 
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            base.OnMouseCaptureChanged(e);
+            if (!Capture) ClearPress();
+        }
 
         protected override void OnMouseDoubleClick(MouseEventArgs e)
         {

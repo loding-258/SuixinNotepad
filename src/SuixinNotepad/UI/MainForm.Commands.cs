@@ -259,12 +259,19 @@ namespace SuixinNotepad.UI
                     MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 return;
             }
+            catch (FileTooLargeException ex)
+            {
+                MessageBox.Show(this, ex.Message, AppName, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
             doc.EncodingForced = true;
-            if (doc.Encoding == encoding) return;
-            doc.Encoding = encoding;
-            doc.Dirty = true;
-            RestartTimer(autosaveTimer);
-            UpdateStatus();
+            if (doc.Encoding != encoding)
+            {
+                doc.Encoding = encoding;
+                doc.Dirty = true;
+                RestartTimer(autosaveTimer);
+                UpdateStatus();
+            }
             SaveSession();
         }
 

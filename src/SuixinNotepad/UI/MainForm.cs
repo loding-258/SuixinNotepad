@@ -43,7 +43,7 @@ namespace SuixinNotepad.UI
 
         private NoteDocument? active;
         private Font editorFont;
-        private int tabMenuIndex = -1;
+        private NoteDocument? tabMenuDocument;
         private FindReplaceDialog? findDialog;
         private string lastSessionJson = "";
         private string lastHistoryJson = "";
@@ -100,7 +100,7 @@ namespace SuixinNotepad.UI
             tabStrip.TabMoved += (s, e) => MoveDocument(e.From, e.To);
             tabStrip.TabRightClicked += (s, e) =>
             {
-                tabMenuIndex = e.Index;
+                tabMenuDocument = docs[e.Index];
                 tabMenu.Show(tabStrip, e.Location);
             };
 
@@ -226,7 +226,8 @@ namespace SuixinNotepad.UI
                 bool hasSelection = ed != null && ed.SelectionLength > 0;
                 undo.Enabled = ed != null && ed.CanUndo;
                 redo.Enabled = ed != null && ed.CanRedo;
-                cut.Enabled = copy.Enabled = delete.Enabled = search.Enabled = hasSelection;
+                copy.Enabled = search.Enabled = hasSelection;
+                cut.Enabled = delete.Enabled = hasSelection && !ed!.ReadOnly;
                 paste.Enabled = ed != null && !ed.ReadOnly && ClipboardHasText();
             };
             // 菜单关闭后恢复可用，保证带快捷键的菜单项始终响应
@@ -342,15 +343,16 @@ namespace SuixinNotepad.UI
                 NoteEditor? ed = Editor;
                 bool hasSelection = ed != null && ed.SelectionLength > 0;
                 undo.Enabled = ed != null && ed.CanUndo;
-                cut.Enabled = copy.Enabled = delete.Enabled = search.Enabled = hasSelection;
+                copy.Enabled = search.Enabled = hasSelection;
+                cut.Enabled = delete.Enabled = hasSelection && !ed!.ReadOnly;
                 paste.Enabled = ed != null && !ed.ReadOnly && ClipboardHasText();
             };
 
-            var closeRight = Item("关闭右侧标签页", (s, e) => CloseTabsWhere(i => i > tabMenuIndex));
+            var closeRight = Item("关闭右侧标签页", (s, e) => CloseTabsWhere(i => i > TabMenuIndex));
             tabMenu.Items.AddRange(new ToolStripItem[]
             {
-                Item("关闭标签页", (s, e) => CloseTab(tabMenuIndex)),
-                Item("关闭其他标签页", (s, e) => CloseTabsWhere(i => i != tabMenuIndex)),
+                Item("关闭标签页", (s, e) => CloseTab(TabMenuIndex)),
+                Item("关闭其他标签页", (s, e) => CloseTabsWhere(i => i != TabMenuIndex)),
                 closeRight,
                 new ToolStripSeparator(),
                 Item("重命名...", (s, e) => Rename(TabMenuDocument)),
@@ -359,7 +361,7 @@ namespace SuixinNotepad.UI
                 new ToolStripSeparator(),
                 Item("存档历史...", (s, e) => ShowHistory(TabMenuDocument)),
             });
-            tabMenu.Opening += (s, e) => closeRight.Enabled = tabMenuIndex < docs.Count - 1;
+            tabMenu.Opening += (s, e) => closeRight.Enabled = TabMenuIndex >= 0 && TabMenuIndex < docs.Count - 1;
         }
 
         private void CopyPath(NoteDocument? doc)
@@ -388,7 +390,9 @@ namespace SuixinNotepad.UI
             }
         }
 
-        private NoteDocument? TabMenuDocument => tabMenuIndex >= 0 && tabMenuIndex < docs.Count ? docs[tabMenuIndex] : null;
+        private int TabMenuIndex => tabMenuDocument == null ? -1 : docs.IndexOf(tabMenuDocument);
+
+        private NoteDocument? TabMenuDocument => TabMenuIndex >= 0 ? tabMenuDocument : null;
 
         private NoteEditor? Editor => active?.Editor;
 

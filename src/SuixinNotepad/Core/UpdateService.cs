@@ -49,6 +49,10 @@ namespace SuixinNotepad.Core
     internal static class UpdateService
     {
         public const string ManifestName = "latest.json";
+        private const string SetupPrefix = "SuixinNotepad-Setup-";
+        private const int MaxRedirects = 10;
+        private const int MaxManifestSize = 128 * 1024;
+        private const int MaxSetupSize = 64 * 1024 * 1024;
 
         static UpdateService()
         {
@@ -68,11 +72,20 @@ namespace SuixinNotepad.Core
         public static string? ValidateSource(string source)
         {
             string s = source.Trim();
-            if (s.Length == 0) return null;
             if (s.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
                 return "更新地址不能使用 http，请改用 https 网址或文件夹路径。";
             if (IsWeb(s)) return Uri.IsWellFormedUriString(s, UriKind.Absolute) ? null : "更新地址不是有效的网址。";
-            return Path.IsPathRooted(s) ? null : "请填写完整的文件夹路径或 https 网址。";
+            if (!IsAbsoluteFilePath(s)) return "请填写完整的文件夹路径或 https 网址。";
+
+            try
+            {
+                Path.GetFullPath(s);
+                return null;
+            }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+            {
+                return "更新地址不是有效的文件夹或清单路径。";
+            }
         }
 
         /// <summary>读取更新清单。有更新时返回 UpdateInfo，否则返回 null。</summary>
@@ -85,27 +98,30 @@ namespace SuixinNotepad.Core
             UpdateManifest manifest;
             try
             {
-                manifest = JsonFile.Deserialize<UpdateManifest>(ReadBytes(manifestLocation));
+                manifest = JsonFile.Deserialize<UpdateManifest>(ReadBytes(manifestLocation, MaxManifestSize));
             }
             catch (SerializationException ex)
             {
                 throw new UpdateException("更新清单格式不正确：" + ex.Message, ex);
             }
 
-            // 程序版本只有三段，四段的清单版本永远比当前版本“新”，会反复提示更新
-            if (manifest.Version == null || !Version.TryParse(manifest.Version, out Version? latest) || latest == null || latest.Revision >= 0)
+            if (!TryParseVersion(manifest.Version, out Version latest))
                 throw new UpdateException("更新清单中的版本号无效：" + manifest.Version);
             if (string.IsNullOrWhiteSpace(manifest.File) || string.IsNullOrWhiteSpace(manifest.Sha256))
                 throw new UpdateException("更新清单缺少安装包信息。");
 
+            string sha256 = manifest.Sha256.Trim();
+            if (sha256.Length != 64 || !Array.TrueForAll(sha256.ToCharArray(), Uri.IsHexDigit))
+                throw new UpdateException("更新清单中的 SHA-256 无效。");
+            string setupLocation = Combine(manifestLocation, manifest.File.Trim());
             if (latest <= CurrentVersion) return null;
-            return new UpdateInfo(latest, Combine(manifestLocation, manifest.File.Trim()), manifest.Sha256.Trim());
+            return new UpdateInfo(latest, setupLocation, sha256);
         }
 
         /// <summary>下载安装包并校验 SHA-256，返回本地路径。</summary>
         public static string Download(UpdateInfo info, string targetDir)
         {
-            byte[] bytes = ReadBytes(info.SetupLocation);
+            byte[] bytes = ReadBytes(info.SetupLocation, MaxSetupSize);
             string actual = Sha256Hex(bytes);
             if (!string.Equals(actual, info.Sha256, StringComparison.OrdinalIgnoreCase))
                 throw new UpdateException("安装包校验失败，文件可能不完整或被篡改。");
@@ -113,22 +129,69 @@ namespace SuixinNotepad.Core
             try
             {
                 Directory.CreateDirectory(targetDir);
-                // 上一次更新留下的安装包已经没用了；正在运行的安装包删不掉，留到下次再删
-                foreach (string old in Directory.GetFiles(targetDir, "*.exe"))
-                {
-                    try { File.Delete(old); }
-                    catch (IOException) { }
-                    catch (UnauthorizedAccessException) { }
-                }
-
-                string path = Path.Combine(targetDir, "SuixinNotepad-Setup-" + info.Version + ".exe");
-                File.WriteAllBytes(path, bytes);
+                string path = Path.Combine(targetDir, SetupPrefix + info.Version + ".exe");
+                SaveSetup(path, bytes);
+                CleanupOldSetups(targetDir, path);
                 return path;
             }
             catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException)
             {
                 throw new UpdateException("无法保存安装包：" + ex.Message, ex);
             }
+        }
+
+        private static void SaveSetup(string path, byte[] bytes)
+        {
+            string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            bool created = false;
+            try
+            {
+                using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true;
+                    stream.Write(bytes, 0, bytes.Length);
+                    stream.Flush(true);
+                }
+                if (File.Exists(path)) File.Replace(temp, path, null);
+                else File.Move(temp, path);
+            }
+            finally
+            {
+                if (created) TryDeleteSetup(temp);
+            }
+        }
+
+        private static void CleanupOldSetups(string directory, string current)
+        {
+            // 新安装包已保存，正在使用的旧安装包可等下次再清理。
+            try
+            {
+                foreach (string old in Directory.EnumerateFiles(directory, SetupPrefix + "*.exe"))
+                {
+                    if (string.Equals(old, current, StringComparison.OrdinalIgnoreCase) ||
+                        !string.Equals(Path.GetExtension(old), ".exe", StringComparison.OrdinalIgnoreCase)) continue;
+                    string name = Path.GetFileNameWithoutExtension(old);
+                    if (!name.StartsWith(SetupPrefix, StringComparison.OrdinalIgnoreCase)) continue;
+                    string suffix = name.Substring(SetupPrefix.Length);
+                    if (TryParseVersion(suffix, out Version version) && suffix == version.ToString()) TryDeleteSetup(old);
+                }
+            }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+        }
+
+        private static void TryDeleteSetup(string path)
+        {
+            try { File.Delete(path); }
+            catch (Exception ex) when (ex is IOException || ex is UnauthorizedAccessException) { }
+        }
+
+        private static bool TryParseVersion(string? value, out Version version)
+        {
+            version = null!;
+            if (value == null || !Version.TryParse(value, out Version? parsed) || parsed == null || parsed.Build < 0 || parsed.Revision >= 0)
+                return false;
+            version = parsed;
+            return true;
         }
 
         public static string Sha256Hex(byte[] bytes)
@@ -145,10 +208,30 @@ namespace SuixinNotepad.Core
         private static bool IsWeb(string location) =>
             location.StartsWith("https://", StringComparison.OrdinalIgnoreCase);
 
+        private static bool IsAbsoluteFilePath(string location)
+        {
+            string path = location.Replace('/', '\\');
+            if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) path = @"\\" + path.Substring(8);
+            else if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) path = path.Substring(4);
+
+            if (path.StartsWith(@"\\", StringComparison.Ordinal))
+            {
+                int share = path.IndexOf('\\', 2) + 1;
+                return share > 3 && share < path.Length && path[share] != '\\' && !path.StartsWith(@"\\.\", StringComparison.Ordinal);
+            }
+            return path.Length >= 3 && char.IsLetter(path[0]) && path[1] == ':' && path[2] == '\\';
+        }
+
         private static string ResolveManifest(string source)
         {
-            if (source.EndsWith(".json", StringComparison.OrdinalIgnoreCase)) return source;
-            if (IsWeb(source)) return source.TrimEnd('/') + "/" + ManifestName;
+            if (IsWeb(source))
+            {
+                var url = new UriBuilder(source);
+                if (!url.Path.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+                    url.Path = url.Path.TrimEnd('/') + "/" + ManifestName;
+                return url.Uri.AbsoluteUri;
+            }
+            if (source.EndsWith(".json", StringComparison.OrdinalIgnoreCase) && !Directory.Exists(source)) return source;
             return Path.Combine(source, ManifestName);
         }
 
@@ -167,28 +250,65 @@ namespace SuixinNotepad.Core
                     throw new UpdateException("更新清单中的安装包地址无效：" + file, ex);
                 }
                 if (resolved.Scheme != Uri.UriSchemeHttps) throw new UpdateException("更新清单中的安装包地址必须使用 https：" + file);
-                return resolved.ToString();
+                return resolved.AbsoluteUri;
             }
             if (file.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || file == "." || file == "..")
                 throw new UpdateException("更新清单中的安装包必须与清单放在同一文件夹：" + file);
             return Path.Combine(Path.GetDirectoryName(manifestLocation)!, file);
         }
 
-        private static byte[] ReadBytes(string location)
+        private static byte[] ReadBytes(string location, int maxSize)
         {
             try
             {
-                if (!IsWeb(location)) return File.ReadAllBytes(location);
-                using (var client = new WebClient())
-                {
-                    client.Headers[HttpRequestHeader.UserAgent] = "SuixinNotepad/" + CurrentVersion;
-                    return client.DownloadData(location);
-                }
+                if (IsWeb(location)) return ReadHttps(new Uri(location), maxSize);
+                using (var file = File.OpenRead(location)) return ReadBounded(file, file.Length, maxSize);
             }
             catch (Exception ex) when (ex is WebException || ex is IOException || ex is UnauthorizedAccessException ||
-                                       ex is ArgumentException || ex is NotSupportedException)
+                                       ex is ArgumentException || ex is NotSupportedException || ex is UriFormatException)
             {
                 throw new UpdateException("无法读取“" + location + "”：" + ex.Message, ex);
+            }
+        }
+
+        private static byte[] ReadHttps(Uri location, int maxSize)
+        {
+            for (int redirects = 0; redirects <= MaxRedirects; redirects++)
+            {
+                var request = (HttpWebRequest)WebRequest.Create(location);
+                request.AllowAutoRedirect = false;
+                request.UserAgent = "SuixinNotepad/" + CurrentVersion;
+                request.Timeout = 15000;
+                request.ReadWriteTimeout = 30000;
+                using (var response = (HttpWebResponse)request.GetResponse())
+                {
+                    if (response.StatusCode == HttpStatusCode.OK)
+                        return ReadBounded(response.GetResponseStream(), response.ContentLength, maxSize);
+
+                    string? redirected = response.Headers[HttpResponseHeader.Location];
+                    if ((int)response.StatusCode < 300 || (int)response.StatusCode >= 400 || string.IsNullOrWhiteSpace(redirected))
+                        throw new UpdateException("更新服务器返回了意外的状态码：" + (int)response.StatusCode);
+                    if (!Uri.TryCreate(location, redirected, out Uri? next) || next == null || next.Scheme != Uri.UriSchemeHttps)
+                        throw new UpdateException("更新重定向地址必须使用有效的 https 网址。");
+                    location = next;
+                }
+            }
+            throw new UpdateException("更新地址重定向次数过多。");
+        }
+
+        private static byte[] ReadBounded(Stream source, long declaredSize, int maxSize)
+        {
+            if (declaredSize > maxSize) throw new UpdateException("更新文件超过大小限制。");
+            var buffer = new byte[8192];
+            using (var bytes = new MemoryStream())
+            {
+                int count;
+                while ((count = source.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (bytes.Length + count > maxSize) throw new UpdateException("更新文件超过大小限制。");
+                    bytes.Write(buffer, 0, count);
+                }
+                return bytes.ToArray();
             }
         }
     }

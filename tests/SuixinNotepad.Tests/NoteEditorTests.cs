@@ -12,8 +12,9 @@ namespace SuixinNotepad.Tests
 {
     /// <summary>
     /// 验证编辑器对 RichEdit 的几个关键假设：纯文本模式、换行与字符下标对齐、多级撤销。
-    /// RichEdit 需要在 STA 线程中创建。
+    /// RichEdit 需要在 STA 线程中创建，使用 TOM 的测试编入同一组，避免并发释放 COM 类型信息。
     /// </summary>
+    [Collection("Windows 界面")]
     public class NoteEditorTests
     {
         private static void OnSta(Action<NoteEditor> test)
@@ -179,6 +180,19 @@ namespace SuixinNotepad.Tests
                 // 前提假设：写入控件后确实会被改写，否则就不必只读打开这类文件
                 editor.SetText(text);
                 Assert.NotEqual(text, editor.GetText());
+            });
+        }
+
+        [Fact]
+        public void 内嵌空字符不能原样保存但可显示后续正文()
+        {
+            OnSta(editor =>
+            {
+                const string text = "开头\0结尾";
+                Assert.False(NoteEditor.CanHold(text));
+                editor.ReadOnly = true;
+                editor.SetText(text);
+                Assert.Equal("开头\uFFFD结尾", editor.GetText());
             });
         }
 

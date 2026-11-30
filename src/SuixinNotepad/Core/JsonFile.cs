@@ -54,10 +54,17 @@ namespace SuixinNotepad.Core
         public static T LoadOrDefault<T>(string path, Func<T> fallback, out string? brokenCopy)
         {
             brokenCopy = null;
-            if (!File.Exists(path)) return fallback();
             try
             {
                 return Load<T>(path);
+            }
+            catch (FileNotFoundException)
+            {
+                return fallback();
+            }
+            catch (DirectoryNotFoundException)
+            {
+                return fallback();
             }
             catch (SerializationException)
             {

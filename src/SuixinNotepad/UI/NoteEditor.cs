@@ -29,10 +29,10 @@ namespace SuixinNotepad.UI
         private static readonly byte[] CjkCharsets = { 134, 136 };
 
         /// <summary>
-        /// 写入后会被 RichEdit 改掉的字符：U+0007 和 U+FFF9–U+FFFC、U+FFFE、U+FFFF 变成空格，
-        /// U+2028 变成垂直制表符，U+2029 变成段落换行。
+        /// 无法原样写入 RichEdit 的字符。内嵌 NUL 在传给控件前换成 U+FFFD，
+        /// 防止控件把它当作字符串末尾；其余字符由 RichEdit 改写。
         /// </summary>
-        private static readonly char[] Unsupported = { '\u0007', '\u2028', '\u2029', '\uFFF9', '\uFFFA', '\uFFFB', '\uFFFC', '\uFFFE', '\uFFFF' };
+        private static readonly char[] Unsupported = { '\0', '\u0007', '\u2028', '\u2029', '\uFFF9', '\uFFFA', '\uFFFB', '\uFFFC', '\uFFFE', '\uFFFF' };
 
         private bool wrapLines = true;
         private bool clampScrollOnPaint;
@@ -450,7 +450,7 @@ namespace SuixinNotepad.UI
 
         private static string FromControl(string text) => text.Replace('\r', '\n');
 
-        private static string ToControl(string text) => text.Replace("\r\n", "\r").Replace('\n', '\r');
+        private static string ToControl(string text) => text.Replace("\r\n", "\r").Replace('\n', '\r').Replace('\0', '\uFFFD');
 
         #region Win32
 
