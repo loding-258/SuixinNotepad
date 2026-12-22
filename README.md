@@ -4,7 +4,7 @@
 
 ## 下载安装
 
-在 [Releases](https://github.com/loding-258/SuixinNotepad/releases/latest) 页面下载 `SuixinNotepad-Setup-<版本>.exe` 并运行。支持 Windows 10 和 11。
+已安装的用户可在“帮助 > 检查更新”中升级。首次安装可在 [Releases](https://github.com/loding-258/SuixinNotepad/releases/latest) 页面下载 `SuixinNotepad-Setup-<版本>.exe` 并运行。支持 Windows 10 和 11。
 
 ## 功能
 

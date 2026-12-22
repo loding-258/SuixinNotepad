@@ -73,3 +73,4 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
 - 修改代码后提交到本地 git，中文提交说明，不 push。提交说明不加 `Co-Authored-By` 等署名行，GitHub 贡献者中只保留项目作者。
 - 项目以 MIT 许可证开源，远程仓库为 https://github.com/loding-258/SuixinNotepad（`origin` 仍记着改名前的地址，经 GitHub 跳转），只在用户要求时推送。
 - 按用户要求发布二进制更新时，把安装包和 `latest.json` 上传为正式发布的附件，并验证公开更新地址返回的两个文件。构建提交仅在本地时，发布说明记录完整构建提交号和 GitHub 自动源码归档对应的远端提交。
+- 验证程序内升级时，可用上一正式版的 `UpdateService.Check` 和 `Download` 分别检查本地 `dist` 和默认公开更新地址。下载目录使用独立的临时目录，核对安装包文件名及 SHA-256。新版检查同一清单应返回无更新。
