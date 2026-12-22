@@ -44,7 +44,9 @@ namespace SuixinNotepad.Tests
         public void 西欧系统上同样识别中日韩编码(string text, string expected)
         {
             byte[] bytes = TextEncoding.FromName(expected)!.Writer.GetBytes(text);
-            Assert.Equal(expected, EncodingDetector.Detect(bytes, TextEncoding.Windows1252).Name);
+            TextEncoding encoding = EncodingDetector.DetectWithoutBom(bytes, TextEncoding.Windows1252, out string? decoded);
+            Assert.Equal(expected, encoding.Name);
+            Assert.Equal(text, decoded);
         }
 
         [Fact]

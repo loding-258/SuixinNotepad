@@ -44,24 +44,26 @@ namespace SuixinNotepad.Core
         }
 
         /// <summary>识别编码。文件不是文本时抛 NotTextFileException。</summary>
-        public static TextEncoding Detect(byte[] bytes, TextEncoding preferredLegacy)
+        public static TextEncoding Detect(byte[] bytes, TextEncoding preferredLegacy) =>
+            DetectBom(bytes) ?? DetectWithoutBom(bytes, preferredLegacy, out _);
+
+        /// <summary>识别无 BOM 文本，交回已严格解码的正文。只能退回有损解码时，正文为 null。</summary>
+        public static TextEncoding DetectWithoutBom(byte[] bytes, TextEncoding preferredLegacy, out string? decoded)
         {
-            TextEncoding? bom = DetectBom(bytes);
-            if (bom != null) return bom;
-
             if (Array.IndexOf(bytes, (byte)0) >= 0)
-                return DetectUtf16WithoutBom(bytes) ?? throw new NotTextFileException();
+                return DetectUtf16WithoutBom(bytes, out decoded) ?? throw new NotTextFileException();
 
-            if (TryDecode(TextEncoding.Utf8, bytes, out _)) return TextEncoding.Utf8;
-            return DetectLegacy(bytes, preferredLegacy);
+            if (TryDecode(TextEncoding.Utf8, bytes, out decoded)) return TextEncoding.Utf8;
+            return DetectLegacy(bytes, preferredLegacy, out decoded);
         }
 
         /// <summary>
         /// 无 BOM 的 UTF-16：ASCII 字符的高位字节是 0，NUL 集中出现在奇数位（LE）或偶数位（BE）。
         /// 纯中文等不含 ASCII 的无 BOM UTF-16 看不出这个规律，只能由用户手动选择编码。
         /// </summary>
-        private static TextEncoding? DetectUtf16WithoutBom(byte[] bytes)
+        private static TextEncoding? DetectUtf16WithoutBom(byte[] bytes, out string? decoded)
         {
+            decoded = null;
             if (bytes.Length % 2 != 0) return null;
             int even = 0, odd = 0;
             for (int i = 0; i < bytes.Length; i += 2)
@@ -73,26 +75,34 @@ namespace SuixinNotepad.Core
             TextEncoding? guess = null;
             if (odd >= units / 10 && even <= odd / 10) guess = TextEncoding.Utf16LENoBom;
             else if (even >= units / 10 && odd <= even / 10) guess = TextEncoding.Utf16BENoBom;
-            if (guess == null || !TryDecode(guess, bytes, out string text)) return null;
+            if (guess == null || !TryDecode(guess, bytes, out decoded)) return null;
             // 解出来仍有大量 NUL 或控制字符，说明不是 UTF-16 文本
-            return text.Count(c => c < ' ' && c != '\t' && c != '\r' && c != '\n') > text.Length / 100 ? null : guess;
+            return decoded.Count(c => c < ' ' && c != '\t' && c != '\r' && c != '\n') > decoded.Length / 100 ? null : guess;
         }
 
-        private static TextEncoding DetectLegacy(byte[] bytes, TextEncoding preferred)
+        private static TextEncoding DetectLegacy(byte[] bytes, TextEncoding preferred, out string? decoded)
         {
-            var scores = new List<KeyValuePair<TextEncoding, double>>();
+            // 先试系统默认编码。它解不开时，其他编码至少要有一半正常文字才采用。
+            TextEncoding chosen = preferred;
+            decoded = null;
+            double required = 0.5;
+            double bestScore = 0;
             foreach (TextEncoding candidate in new[] { preferred }.Concat(LegacyCandidates).Distinct())
             {
-                if (TryDecode(candidate, bytes, out string text))
-                    scores.Add(new KeyValuePair<TextEncoding, double>(candidate, Score(candidate, text)));
-            }
-            if (scores.Count == 0) return preferred;
+                if (!TryDecode(candidate, bytes, out string text)) continue;
+                double score = Score(candidate, text);
+                if (candidate == preferred)
+                    required = score + PreferredMargin;
+                else if (score < required || score <= bestScore)
+                    continue;
 
-            // 系统默认编码解不开时，别的编码也要解出大半正常文字才采用；否则仍按默认编码打开，由有损保护兜底
-            double preferredScore = scores.Where(s => s.Key == preferred).Select(s => s.Value).DefaultIfEmpty(0.5 - PreferredMargin).First();
-            // 分数相同时取候选列表中靠前的
-            KeyValuePair<TextEncoding, double> best = scores.Aggregate((a, b) => b.Value > a.Value ? b : a);
-            return best.Value >= preferredScore + PreferredMargin ? best.Key : preferred;
+                chosen = candidate;
+                decoded = text;
+                bestScore = score;
+                // 最高分为 1，同分取先出现的编码。后面的候选不可能胜出时免去全文解码。
+                if (required > 1 || bestScore == 1) break;
+            }
+            return chosen;
         }
 
         private static bool TryDecode(TextEncoding encoding, byte[] bytes, out string text)

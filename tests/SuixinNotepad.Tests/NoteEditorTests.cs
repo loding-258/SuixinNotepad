@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
@@ -52,6 +53,62 @@ namespace SuixinNotepad.Tests
                 Assert.Equal("第一行\n第二行\n\n末行", editor.GetText());
                 Assert.Equal(editor.GetText().Length, editor.TextLength);
                 Assert.False(editor.CanUndo);
+            });
+        }
+
+        [Fact]
+        public void 频繁交替的中英文能快速载入且仍可编辑和撤销()
+        {
+            OnSta(editor =>
+            {
+                editor.Font = new Font("Consolas", 11f);
+                // 约 1 MB。逐段绑定字体时，这个样本仅写入控件就需要约 10 秒。
+                const string row = "第1234章 太阳升起 2026年12月22日，大家聚在一起，讨论关于ABC协会会员的12项提议。\n";
+                string text = string.Concat(Enumerable.Repeat(row, 9500)) + "末尾😀\uFFFD";
+                var watch = Stopwatch.StartNew();
+                editor.SetText(text);
+                watch.Stop();
+
+                Assert.True(watch.ElapsedMilliseconds < 3000, "混排文本载入耗时 " + watch.ElapsedMilliseconds + " ms");
+                Assert.Equal(text, editor.GetText());
+                Assert.False(editor.CanUndo);
+                Assert.False(editor.Modified);
+                editor.Select(editor.TextLength, 0);
+                editor.ReplaceSelection("新增");
+                Assert.Equal("新增", editor.GetTextRange(text.Length, editor.TextLength));
+                Assert.Equal(FontAt(editor, 0), FontAt(editor, text.Length));
+                editor.Undo();
+                Assert.Equal(text, editor.GetText());
+
+                editor.SetText("中文abc");
+                Assert.Equal(NoteEditor.DefaultCjkFace, FontAt(editor, 0));
+            });
+        }
+
+        [Fact]
+        public void 大段粘贴撤销和重做后新输入的字体跟随正文()
+        {
+            OnSta(editor =>
+            {
+                editor.Font = new Font("Consolas", 11f);
+                const string original = "中文abc";
+                string text = string.Concat(Enumerable.Repeat("混排123", 15000));
+                editor.SetText(original);
+                editor.Select(editor.TextLength, 0);
+                editor.ReplaceSelection(text);
+                editor.Undo();
+                Assert.Equal(original, editor.GetText());
+                editor.Redo();
+                int end = editor.TextLength;
+                editor.Select(end, 0);
+                editor.ReplaceSelection("字");
+                Assert.Equal(FontAt(editor, original.Length), FontAt(editor, end));
+                editor.Undo();
+                editor.Undo();
+                Assert.Equal(original, editor.GetText());
+                editor.Select(editor.TextLength, 0);
+                editor.ReplaceSelection("汉");
+                Assert.Equal(NoteEditor.DefaultCjkFace, FontAt(editor, editor.TextLength - 1));
             });
         }
 

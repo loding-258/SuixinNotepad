@@ -14,6 +14,44 @@ namespace SuixinNotepad.Tests
     public class DocumentLifecycleTests
     {
         [Fact]
+        public void 大文件按缩放恢复文末选区且编辑后完整写回()
+        {
+            WithDocument(NoteKind.File, "起始标签", (form, first, _) =>
+            {
+                string path = Path.Combine(Path.GetDirectoryName(first.Path)!, "长笔记.txt");
+                const string row = "开头123，正文包含中文和 English，保留原来的换行。\r\n";
+                var content = new StringBuilder();
+                int rows = 10 * 1024 * 1024 / Encoding.UTF8.GetByteCount(row);
+                for (int i = 0; i < rows; i++) content.Append(row);
+                content.Append("最后一行");
+                File.WriteAllText(path, content.ToString());
+
+                int start = content.Length - rows - 2;
+                var doc = new NoteDocument(path, NoteKind.File) { PendingSelectionStart = start, PendingSelectionLength = 2 };
+                RunCommand(form, "SetZoom", 150);
+                RunCommand(form, "AddDocument", doc, 1);
+                Assert.Equal(true, RunCommand(form, "ActivateDocument", doc, false));
+
+                NoteEditor editor = doc.Editor!;
+                Assert.False(doc.Dirty);
+                Assert.Equal(150, editor.ZoomPercent);
+                Assert.Equal(start, editor.SelectionStart);
+                Assert.Equal(2, editor.SelectionLength);
+                Assert.InRange(editor.GetPositionFromCharIndex(start).Y, 0, editor.ClientSize.Height - 1);
+                editor.GetCaretLineColumn(out int line, out int column);
+                Assert.Equal(rows + 1, line);
+                Assert.Equal(5, column);
+
+                editor.ReplaceSelection("一段文字");
+                Assert.True(doc.Dirty);
+                RunCommand(form, "AutosaveTick");
+                Assert.False(doc.Dirty);
+                content.Length -= 2;
+                Assert.Equal(content.Append("一段文字").ToString(), File.ReadAllText(path));
+            });
+        }
+
+        [Fact]
         public void 关闭空白笔记保留磁盘上被其他程序写入的内容()
         {
             WithDocument(NoteKind.Named, "", (form, doc, paths) =>

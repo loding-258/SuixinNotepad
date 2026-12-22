@@ -11,7 +11,7 @@ namespace SuixinNotepad.UI
     /// 支持多级撤销，粘贴时只取纯文本。
     /// 文本读写直接走 EM_GETTEXTEX / EM_REPLACESEL，不经过 .NET RichTextBox 的 RTF 逻辑；
     /// 取一段文本、行号和光标位置用 RichEdit 的 TOM 接口（ITextDocument）。
-    /// 中文使用 RichEdit 的双字体机制：所选字体含中文字形时中文跟随所选字体，否则中文使用微软雅黑。
+    /// 所选字体缺少中文字形时，普通文本关联微软雅黑，大段文本由系统在绘制时补齐缺字。
     /// 控件内部的换行是单个 '\r'，对外统一为 '\n'，两者长度一致，因此字符下标可以直接对应。
     /// 少数字符写入控件后会被改掉（见 CanHold），含有这些字符的文件不能在编辑器中原样保存。
     /// 注意：不要在句柄创建后修改 WordWrap、ScrollBars 等会触发句柄重建的属性，
@@ -22,8 +22,11 @@ namespace SuixinNotepad.UI
         public const int MinZoom = 10;
         public const int MaxZoom = 500;
 
-        /// <summary>所选字体不含中文字形时，中文使用的字体。</summary>
+        /// <summary>双字体模式下，所选字体不含中文字形时关联的字体。</summary>
         public const string DefaultCjkFace = "Microsoft YaHei UI";
+
+        /// <summary>一次写入达到此长度时，避免 RichEdit 逐段绑定字体。长度与选区一样按 UTF-16 计。</summary>
+        private const int BulkTextLength = 64 * 1024;
 
         /// <summary>需要关联中文字体的字符集：GB2312、Big5。</summary>
         private static readonly byte[] CjkCharsets = { 134, 136 };
@@ -36,6 +39,7 @@ namespace SuixinNotepad.UI
 
         private bool wrapLines = true;
         private bool clampScrollOnPaint;
+        private bool systemFontFallback;
 
         /// <summary>RichEdit 的 TOM 文档对象（ITextDocument），通过 IDispatch 调用。句柄存在期间有效。</summary>
         private object? tomDocument;
@@ -111,11 +115,7 @@ namespace SuixinNotepad.UI
             if ((mode & TM_PLAINTEXT) == 0 || (mode & TM_MULTILEVELUNDO) == 0)
                 throw new InvalidOperationException("编辑器无法切换到纯文本模式。");
 
-            // 自动字体绑定 + 双字体：中文字符使用关联的中文字体，其余字符使用所选字体
-            int lang = (int)SendMessage(Handle, EM_GETLANGOPTIONS, IntPtr.Zero, IntPtr.Zero);
-            lang &= ~IMF_AUTOKEYBOARD;
-            lang |= IMF_AUTOFONT | IMF_DUALFONT;
-            SendMessage(Handle, EM_SETLANGOPTIONS, IntPtr.Zero, (IntPtr)lang);
+            ConfigureFonts(useSystemFallback: false);
 
             SendMessage(Handle, EM_GETOLEINTERFACE, IntPtr.Zero, out IntPtr ole);
             if (ole == IntPtr.Zero) throw new InvalidOperationException("无法取得编辑器的 TOM 接口。");
@@ -151,8 +151,18 @@ namespace SuixinNotepad.UI
         /// <summary>文本能否在编辑器中原样保存。不能时写入后再取出会得到不同的文本。</summary>
         public static bool CanHold(string text) => text.IndexOfAny(Unsupported) < 0;
 
-        /// <summary>中文字符当前使用的字体名。</summary>
+        /// <summary>RichEdit 自动绑定中文字符时使用的字体名。</summary>
         public string CjkFace { get; private set; } = DefaultCjkFace;
+
+        private void ConfigureFonts(bool useSystemFallback)
+        {
+            int lang = (int)SendMessage(Handle, EM_GETLANGOPTIONS, IntPtr.Zero, IntPtr.Zero);
+            lang &= ~(IMF_AUTOKEYBOARD | IMF_AUTOFONT);
+            lang |= IMF_DUALFONT;
+            if (!useSystemFallback) lang |= IMF_AUTOFONT;
+            SendMessage(Handle, EM_SETLANGOPTIONS, IntPtr.Zero, (IntPtr)lang);
+            systemFontFallback = useSystemFallback;
+        }
 
         protected override void OnFontChanged(EventArgs e)
         {
@@ -239,8 +249,12 @@ namespace SuixinNotepad.UI
         /// <summary>替换全文并清空撤销记录（用于打开文件）。</summary>
         public void SetText(string text)
         {
+            string body = ToControl(text);
             SelectAll();
-            SendMessage(Handle, EM_REPLACESEL, IntPtr.Zero, ToControl(text));
+            // 中英文频繁交替时，RichEdit 会反复拆分已有字体区段。大文档统一在绘制时补齐缺字，
+            // 让载入的正文和后续输入使用同一种字体。重新载入短文时先恢复自动绑定。
+            ConfigureFonts(useSystemFallback: body.Length >= BulkTextLength);
+            SendMessage(Handle, EM_REPLACESEL, IntPtr.Zero, body);
             SendMessage(Handle, EM_EMPTYUNDOBUFFER, IntPtr.Zero, IntPtr.Zero);
             Select(0, 0);
             Modified = false;
@@ -250,7 +264,21 @@ namespace SuixinNotepad.UI
         public void ReplaceSelection(string text)
         {
             if (ReadOnly) return;
-            SendMessage(Handle, EM_REPLACESEL, (IntPtr)1, ToControl(text));
+            string body = ToControl(text);
+            if (!systemFontFallback && body.Length >= BulkTextLength)
+                ConfigureFonts(useSystemFallback: true);
+            SendMessage(Handle, EM_REPLACESEL, (IntPtr)1, body);
+        }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            // 控件直接处理撤销、重做和键盘编辑，按操作后的实际长度同步后续输入的字体。
+            if (IsHandleCreated)
+            {
+                bool large = TextLength >= BulkTextLength;
+                if (large != systemFontFallback) ConfigureFonts(useSystemFallback: large);
+            }
+            base.OnTextChanged(e);
         }
 
         /// <summary>替换全文，可撤销（用于全部替换、恢复备份）。</summary>

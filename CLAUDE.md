@@ -4,7 +4,7 @@ Windows 记事本的改进版，需求原文见 `readme.txt`，面向用户的�
 
 ## 技术选型
 
-- C# WinForms，目标框架 .NET Framework 4.8（Windows 10/11 自带，exe 约 160 KB）。用 SDK 风格项目编译，需要 .NET SDK 8+。
+- C# WinForms，目标框架 .NET Framework 4.8（Windows 10/11 自带，exe 约 220 KB）。用 SDK 风格项目编译，需要 .NET SDK 8+。
 - `Directory.Build.props` 是版本号的唯一来源，并统一开启 `Nullable`、`TreatWarningsAsErrors`、`LangVersion latest`。
 - 只依赖框架自带程序集；JSON 用 `DataContractJsonSerializer`（`Core/JsonFile.cs`）。不要引入第三方运行时依赖。
 - 安装包用 Inno Setup 6.7.1（`installer/SuixinNotepad.iss`），由 `build.ps1` 从 nuget.org 下载到 `tools/` 并校验 SHA-256。
@@ -23,6 +23,7 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
 - `Core/`：与界面无关、可单元测试的逻辑。
   - `TextEncoding`：支持的编码表（`All`、菜单分组 `Groups`），按引用比较，会话里存 `Name`。`SystemLegacy` 是系统默认的旧编码，简体中文系统用 GB18030 代替 GBK。`Utf16LENoBom`/`Utf16BENoBom` 只用于自动识别出的无 BOM UTF-16 文件，在 `All` 中但不在菜单中，保存时不加 BOM。
   - `EncodingDetector`：BOM → 含 NUL 时判断无 BOM 的 UTF-16，否则抛 `NotTextFileException` → 严格 UTF-8 → 旧编码。无 BOM 的 UTF-16 返回 NoBom 编码。旧编码中能严格解码的候选按“非 ASCII 字符里该语言常用字的比例”打分，系统默认编码领先 0.2 以内时仍用默认编码。韩文按中文解码时汉字全部落在 GBK/Big5 的 B0–C8 区段，以此压低中文分数。打分对每段连续的非 ASCII 字符只计算一次长度，耗时与文件长度成正比，测试里有长单行的耗时上限。调整打分后用 `EncodingDetectorTests` 的样本验证。
+  - `EncodingDetector.DetectWithoutBom` 将选中编码的严格解码结果交回 `TextFile.Decode`。旧编码按候选顺序保留当前最佳正文，后续候选无法胜出时停止。严格识别的无 BOM UTF-8、UTF-16 直接判定无损，旧编码、带 BOM 或手动指定编码的文件仍重新编码并核对原字节。
   - `TextFile` 负责解码、编码和识别换行符。`ReadBytes` 允许其他程序同时写入。读取和编码后的文件均受 `MaxFileSize`（64 MB）限制，超限抛 `FileTooLargeException`。`DecodedText.Lossless` 表示按该编码重新编码能得到与文件相同的字节。`MixedLineEndings` 表示原文混用了换行符，编辑后写回时才统一。目标编码无法表示正文字符时抛 `UnrepresentableTextException`。UTF-32 的 BOM 优先于 UTF-16 的 BOM，文件末尾截断时保留只读标记。
   - `TextFile.WriteAtomic` 在同目录写入临时文件（`~sx` 加 8 位十六进制），再替换解析后的目标文件。`CreateNew` 使用同目录临时文件，以拒绝覆盖的方式创建目标。`ReplaceExisting` 在临时文件写完后、替换之前检查文件身份、大小和修改时间。文件有多个硬链接、目录不允许新建文件或文件系统不支持替换（错误码 1、50）时，已有文件在拒绝其他写入和删除的句柄上核对状态并原地写回。
   - `FilePath`：`Normalize`（完整路径并展开 8.3 短文件名）、`SameFile`（按卷序列号和文件编号判断同一文件）、`ResolveLinks`。查找已打开的文档一律用 `SameFile`，不要比较路径字符串。
@@ -35,7 +36,8 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
   - `DefaultApp`：.txt 默认打开程序。Windows 不允许程序直接改默认程序，只能用 `SHOpenWithDialog` 弹出系统对话框由用户确认；对话框关闭时总返回成功，结果用 `AssocQueryString` 重新查询。安装包用 `--choose-default-txt` 参数调用它。
   - `SingleInstance` 用互斥体和命名管道将文件路径转交给已运行的窗口。监听线程上的回调不能抛异常。`Program` 取得单实例后立即开始监听。`FileRelay` 在窗口恢复会话后按接收顺序交付路径，关闭窗口后丢弃后续回调。主窗口在另存为等对话框期间暂存请求，恢复可操作后依次打开。退出时取消未完成的管道操作，等监听退出再释放互斥体。
 - `UI/`：
-  - `NoteEditor`：继承 RichTextBox，窗口类换成 RICHEDIT50W 纯文本模式。对外文本统一用 `\n` 换行，下标与控件一致；读写文本一律用 `GetText`/`SetText`/`ReplaceSelection`，不要用 `Text` 属性。富文本格式快捷键在 `ProcessCmdKey` 中屏蔽。中文字形通过字体关联处理：所选字体自带中文字形时跟随所选字体，否则用微软雅黑。
+  - `NoteEditor`：继承 RichTextBox，窗口类换成 RICHEDIT50W 纯文本模式。对外文本统一用 `\n` 换行，下标与控件一致；读写文本一律用 `GetText`/`SetText`/`ReplaceSelection`，不要用 `Text` 属性。富文本格式快捷键在 `ProcessCmdKey` 中屏蔽。
+  - `NoteEditor.ConfigureFonts` 在普通笔记中启用双字体关联。所选字体缺少中文字形时关联微软雅黑。一次载入或替换达到 `BulkTextLength`（65,536 个 UTF-16 代码单元）时，先关闭 `IMF_AUTOFONT`，由系统在绘制时补齐缺字，避免中英文频繁交替时逐段绑定字体导致长时间卡顿。编辑、撤销和重做后，`OnTextChanged` 按正文实际长度同步后续输入的字体设置，低于阈值时恢复自动绑定。
   - `NoteEditor` 取文本：全文用 `EM_GETTEXTEX` 的 `GT_RAWTEXT`，范围和光标行列用 TOM（`EM_GETOLEINTERFACE` 取得 ITextDocument，经 `dynamic` 调用）。`GT_DEFAULT` 和 `EM_GETTEXTRANGE` 会把 U+FFFD 换成空格，不能用。光标在选区的活动端，行号是逻辑行，不受自动换行影响。
   - `NoteEditor` 重新排版时（编辑区尺寸、字体、换行或缩放变化），用 `EM_GETSCROLLPOS` 取得实际纵向滚动位置。RichEdit 可能保留旧的视口首行，导致文末贴在顶部并留下大块空白。实际位置超过更新后的底部范围时滚回文末，保留原选区和正文。
 - `NoteEditor` 与输入法：RichEdit 收到 `EM_STREAMOUT` 时会强制结束组字，把未选字的拼音写进正文。RichTextBox 的 `SelectionLength`、`SelectedText`、`Text`、`Rtf` 都走 `EM_STREAMOUT`，所以 `SelectionLength` 已改写为 `EM_EXGETSEL`；`SelectedText`、`Text`、`Rtf` 不要使用。定时器（自动保存、状态栏）在组字过程中也会触发，新增的定时操作要用真实输入法确认不会打断组字。
@@ -53,7 +55,7 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
 - 自动命名：草稿每次编辑后检查 `CompletedFirstLine`，第一个非空行写完时把文件移到 `UniqueNotePath(首行)` 并改为 `Named`，立即写出，之后不再改名。文件被其他程序改过或移动失败时保持草稿，下次编辑再试。改路径后的存档历史、标签页历史迁移统一走 `AfterMove`。
 - 标签页上限 `MaxTabs` = 30：新建、打开文件、从历史打开以及启动后调用 `TrimTabs`，按 `LastViewed` 从早到晚关闭，当前标签和刚打开的标签除外，写不回文件的跳过。`LastViewed` 在切入、切出、关闭、退出和打开标签页历史时更新（`MarkViewed`），并记入会话；旧会话没有它时用文件修改时间代替。空白草稿不记入历史。
 - 从标签页历史打开时按记录的 `Kind` 重建标签页，默认文件夹中的笔记仍是程序管理的。从历史或文件打开时使用历史条目中的显式编码，文件上的 BOM 优先。
-- `ActivateDocument` 读取失败时当前标签不变：刚打开的文件（`closeOnFailure`）直接关闭标签，其余情况询问是否关闭。首次载入标签时，用容器的实际大小创建编辑器，显示后应用视图设置，再恢复选区并滚到光标。窗口显示后才恢复会话和打开命令行文件。`RestoreSession` 只建立标签，`OpenFiles` 之后仍没有活动标签才调用 `ActivateNearest`，从指定位置起找第一个能打开的标签，都打不开时新建空白页。批量关闭（清空、关闭其他）先切到保留的标签或不激活，避免逐个读入将被关闭的文件。
+- `ActivateDocument` 读取失败时当前标签不变：刚打开的文件（`closeOnFailure`）直接关闭标签，其余情况询问是否关闭。首次载入标签时，用容器的实际大小创建编辑器，载入正文前设置换行和缩放，显示后恢复选区并滚到光标。窗口显示后才恢复会话和打开命令行文件。`RestoreSession` 只建立标签，`OpenFiles` 之后仍没有活动标签才调用 `ActivateNearest`，从指定位置起找第一个能打开的标签，都打不开时新建空白页。批量关闭（清空、关闭其他）先切到保留的标签或不激活，避免逐个读入将被关闭的文件。
 - `WriteDocument` 写回前比较磁盘上的 `FileStamp` 与 `DiskStamp`。磁盘文件有变化且编辑器中有修改时，询问覆盖或重新载入。编辑器没有修改时直接重新载入。窗口激活时也走 `KeepLocalAfterExternalChange`，询问期间暂停自动保存。读文件前取状态，准备写入时再核对状态。
 - 自动保存失败时每 10 秒重试（`retryTimer`）。
 - 重命名：还没有文件的笔记在新位置建立文件；文件移动成功后，即使迁移存档历史失败也要改用新路径。重命名不改变位置，草稿重命名后是 `Named`，`File` 仍是 `File`。

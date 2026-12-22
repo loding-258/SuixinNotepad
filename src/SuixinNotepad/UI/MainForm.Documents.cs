@@ -379,18 +379,20 @@ namespace SuixinNotepad.UI
                 throw new FileNotFoundException("找不到文件。", doc.Path);
             }
 
+            // 用最终尺寸和缩放载入，避免重复排版，或把整篇排版推迟到第一次输入时。
             var editor = new NoteEditor
             {
                 Bounds = editorHost.ClientRectangle,
                 Dock = DockStyle.Fill,
                 Visible = false,
                 Font = editorFont,
+                WrapLines = settings.WordWrap,
                 ContextMenuStrip = editorMenu,
             };
-            editor.WrapLines = settings.WordWrap;
             editorHost.Controls.Add(editor);
             editor.CreateControl();
             IntPtr unused = editor.Handle;
+            if (settings.ZoomPercent != 100) editor.ZoomPercent = settings.ZoomPercent;
 
             if (content != null)
             {

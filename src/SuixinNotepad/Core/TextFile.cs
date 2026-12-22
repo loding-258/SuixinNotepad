@@ -133,11 +133,14 @@ namespace SuixinNotepad.Core
         public static DecodedText Decode(byte[] bytes, TextEncoding? encoding = null)
         {
             TextEncoding? bom = EncodingDetector.DetectBom(bytes);
-            TextEncoding chosen = bom ?? encoding ?? EncodingDetector.Detect(bytes, TextEncoding.SystemLegacy);
+            string? raw = null;
+            TextEncoding chosen = bom ?? encoding ?? EncodingDetector.DetectWithoutBom(bytes, TextEncoding.SystemLegacy, out raw);
             int offset = bom != null ? bom.Preamble.Length : 0;
 
-            string raw = chosen.LenientReader.GetString(bytes, offset, bytes.Length - offset);
-            bool lossless = IsLossless(chosen, raw, bytes, offset);
+            // 严格通过的 UTF-8 和 UTF-16 字节表示唯一。旧编码可能有多个字节序列映射到同一个字，仍需核对原字节。
+            bool verifiedUnicode = raw != null && chosen.IsUnicode;
+            raw ??= chosen.LenientReader.GetString(bytes, offset, bytes.Length - offset);
+            bool lossless = verifiedUnicode || IsLossless(chosen, raw, bytes, offset);
             LineEnding lineEnding = AnalyzeLineEndings(raw, out bool mixed);
             return new DecodedText(NormalizeNewlines(raw), chosen, lineEnding, mixed, lossless);
         }
