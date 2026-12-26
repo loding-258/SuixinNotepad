@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -30,8 +31,8 @@ namespace SuixinNotepad.UI
         private readonly SearchResultsPanel searchResults = new SearchResultsPanel { Dock = DockStyle.Bottom, Height = Dpi.Scale(200) };
         private readonly Splitter searchSplitter = new Splitter { Dock = DockStyle.Bottom, Height = Dpi.Scale(5), MinSize = Dpi.Scale(80), MinExtra = Dpi.Scale(80), Visible = false };
         private readonly MenuStrip menu = new MenuStrip();
-        private readonly StatusStrip status = new StatusStrip { SizingGrip = true, AutoSize = false, Height = Dpi.Scale(StatusHeight + 2) };
-        private readonly ToolStripStatusLabel messageLabel = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
+        private readonly StatusStrip status = new StatusStrip { SizingGrip = true, AutoSize = false, LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow, Height = Dpi.Scale(StatusHeight + 2) };
+        private readonly ToolStripStatusLabel messageLabel = new ToolStripStatusLabel { AutoSize = false, Size = Dpi.Scale(1, StatusHeight), TextAlign = ContentAlignment.MiddleLeft };
         private readonly ToolStripStatusLabel updateLabel = new ToolStripStatusLabel { IsLink = true, Visible = false };
         private readonly ToolStripStatusLabel positionLabel = StatusCell(140);
         private readonly ToolStripStatusLabel charsLabel = StatusCell(CharsWidth);
@@ -346,6 +347,29 @@ namespace SuixinNotepad.UI
             updateLabel.Click += (s, e) => { if (pendingUpdate != null) InstallUpdate(pendingUpdate); };
 
             status.Items.AddRange(new ToolStripItem[] { messageLabel, updateLabel, positionLabel, charsLabel, zoomLabel, lineEndingButton, encodingButton });
+            status.SizeChanged += (s, e) => FitStatusCells();
+        }
+
+        /// <summary>
+        /// 分配状态栏的宽度，提示文字占用剩余空间。放不下所有项目时依次收起缩放、换行符、编码和字符数，保留行列号和更新提示。
+        /// 不用 Spring：StatusStrip 的弹性布局把放不下的项目移出窗口后，窗口变宽也不会恢复。
+        /// </summary>
+        private void FitStatusCells()
+        {
+            var optional = new ToolStripItem[] { charsLabel, encodingButton, lineEndingButton, zoomLabel };
+            int room = status.DisplayRectangle.Width - positionLabel.Width - positionLabel.Margin.Horizontal;
+            if (updateLabel.Available) room -= updateLabel.GetPreferredSize(Size.Empty).Width + updateLabel.Margin.Horizontal;
+            status.SuspendLayout();
+            bool fits = true;
+            foreach (ToolStripItem item in optional)
+            {
+                int width = item.Width + item.Margin.Horizontal;
+                fits = fits && width <= room;
+                item.Available = fits;
+                if (fits) room -= width;
+            }
+            messageLabel.Width = Math.Max(1, room - messageLabel.Margin.Horizontal);
+            status.ResumeLayout();
         }
 
         private void BuildContextMenus()
@@ -568,14 +592,17 @@ namespace SuixinNotepad.UI
             ApplyCaptionColor();
         }
 
-        /// <summary>标题栏颜色跟随风格。Windows 10 不支持这项设置，调用失败时保持系统颜色。</summary>
+        /// <summary>标题栏颜色跟随风格。Windows 10 只支持深浅切换，设置颜色失败时保持系统颜色。</summary>
         private void ApplyCaptionColor()
         {
+            const int darkMode = 20;
             const int captionColor = 35;
             const int textColor = 36;
             const int systemDefault = -1;
             int caption = style.Caption.IsEmpty ? systemDefault : ColorTranslator.ToWin32(style.Caption);
             int text = style.Caption.IsEmpty ? systemDefault : ColorTranslator.ToWin32(style.Ink);
+            int dark = style.Dark ? 1 : 0;
+            DwmSetWindowAttribute(Handle, darkMode, ref dark, sizeof(int));
             DwmSetWindowAttribute(Handle, captionColor, ref caption, sizeof(int));
             DwmSetWindowAttribute(Handle, textColor, ref text, sizeof(int));
         }
@@ -590,7 +617,8 @@ namespace SuixinNotepad.UI
 
         private void ShowMessage(string text)
         {
-            messageLabel.Text = text;
+            // 系统错误信息末尾带换行，会使文字偏上
+            messageLabel.Text = text.TrimEnd();
             messageTimer.Stop();
             messageTimer.Start();
         }
@@ -635,8 +663,64 @@ namespace SuixinNotepad.UI
             protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
             {
                 bool link = e.Item is ToolStripStatusLabel label && label.IsLink;
+                if (style.Dark && !e.Item.Enabled)
+                {
+                    // 基类固定用系统的灰色画停用的项目，深色背景上看不清
+                    TextRenderer.DrawText(e.Graphics, e.Text, e.TextFont, e.TextRectangle, style.Glyph, e.TextFormat);
+                    return;
+                }
                 if (style != UiStyle.Native && e.Item.Enabled && !link) e.TextColor = style.Ink;
                 base.OnRenderItemText(e);
+            }
+
+            protected override void OnRenderArrow(ToolStripArrowRenderEventArgs e)
+            {
+                if (style != UiStyle.Native) e.ArrowColor = style.Ink;
+                base.OnRenderArrow(e);
+            }
+
+            /// <summary>系统的勾是黑色图片，深色菜单上看不清，自行画出。</summary>
+            protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+            {
+                if (!style.Dark)
+                {
+                    base.OnRenderItemCheck(e);
+                    return;
+                }
+                Rectangle r = e.ImageRectangle;
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                using (var pen = new Pen(style.Ink, Dpi.Scale(2)))
+                {
+                    e.Graphics.DrawLines(pen, new[]
+                    {
+                        new PointF(r.X + r.Width * 0.22f, r.Y + r.Height * 0.52f),
+                        new PointF(r.X + r.Width * 0.42f, r.Y + r.Height * 0.72f),
+                        new PointF(r.X + r.Width * 0.78f, r.Y + r.Height * 0.30f),
+                    });
+                }
+                e.Graphics.SmoothingMode = SmoothingMode.None;
+            }
+
+            /// <summary>状态栏上边缘和分隔线原本含有白色高光，深色下改用边框色。</summary>
+            protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
+            {
+                if (!style.Dark || !(e.ToolStrip is StatusStrip))
+                {
+                    base.OnRenderToolStripBorder(e);
+                    return;
+                }
+                using (var pen = new Pen(style.Border)) e.Graphics.DrawLine(pen, 0, 0, e.ToolStrip.Width, 0);
+            }
+
+            protected override void OnRenderToolStripStatusLabelBackground(ToolStripItemRenderEventArgs e)
+            {
+                if (!style.Dark)
+                {
+                    base.OnRenderToolStripStatusLabelBackground(e);
+                    return;
+                }
+                if (((ToolStripStatusLabel)e.Item).BorderSides != ToolStripStatusLabelBorderSides.Left) return;
+                using (var pen = new Pen(style.Border)) e.Graphics.DrawLine(pen, 0, 0, 0, e.Item.Height);
             }
         }
 
@@ -672,6 +756,8 @@ namespace SuixinNotepad.UI
             public override Color ButtonPressedGradientEnd => style.MenuHoverBorder;
             public override Color CheckBackground => style == UiStyle.Native ? base.CheckBackground : style.MenuHover;
             public override Color CheckSelectedBackground => style == UiStyle.Native ? base.CheckSelectedBackground : style.MenuHoverBorder;
+            public override Color GripDark => style.Dark ? style.FaintInk : base.GripDark;
+            public override Color GripLight => style.Dark ? style.Chrome : base.GripLight;
             public override Color SeparatorDark => style.Border;
             public override Color SeparatorLight => style.DropDown;
         }

@@ -46,7 +46,6 @@ namespace SuixinNotepad.UI
             public bool Error { get; set; }
         }
 
-        private static readonly Color ErrorColor = Color.FromArgb(196, 43, 28);
 
         private readonly List<Tab> tabs = new List<Tab>();
         private readonly List<Rectangle> tabRects = new List<Rectangle>();
@@ -278,6 +277,11 @@ namespace SuixinNotepad.UI
                 {
                     g.FillPath(fill, path);
                     if (selected) g.DrawPath(border, path);
+                    if (selected && !style.TabTopLine.IsEmpty)
+                    {
+                        using (var line = new SolidBrush(style.TabTopLine))
+                            g.FillRectangle(line, r.X + 1 + radius, r.Y, r.Width - 2 - 2 * radius, Dpi.Scale(2));
+                    }
                 }
             }
             else if (i + 1 != selectedIndex && i < tabs.Count - 1)
@@ -289,7 +293,7 @@ namespace SuixinNotepad.UI
 
             Rectangle close = CloseRect(r);
             var textRect = new Rectangle(r.X + Dpi.Scale(12), r.Y, close.Left - r.X - Dpi.Scale(14), r.Height);
-            Color color = tabs[i].Error ? ErrorColor : selected ? style.TabInk : style.FaintInk;
+            Color color = tabs[i].Error ? style.Error : selected ? style.TabInk : style.FaintInk;
             TextRenderer.DrawText(g, tabs[i].Text, Font, textRect, color,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
                 TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);

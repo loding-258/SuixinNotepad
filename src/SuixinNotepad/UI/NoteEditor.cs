@@ -185,6 +185,7 @@ namespace SuixinNotepad.UI
             if (look == value) return;
             look = value;
             UiStyle style = value.Style;
+            style.ApplyScrollBars(this);
             bool rich = style.LineSpacing > 0;
             if (!rich && !richText && TextLength > 0 && TextLength < BulkTextLength)
             {
@@ -641,6 +642,8 @@ namespace SuixinNotepad.UI
                 // 最大化时 RichEdit 可能要等到绘制才更新滚动范围。
                 clampScrollOnPaint = true;
                 ClampVerticalScroll();
+                // 变窄时 RichEdit 不重画右侧留白，会残留旧的文字
+                Invalidate();
             }
             else if (m.Msg == WM_PAINT && clampScrollOnPaint)
             {

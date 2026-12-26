@@ -37,7 +37,7 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
   - `SingleInstance` 用互斥体和命名管道将文件路径转交给已运行的窗口。监听线程上的回调不能抛异常。`Program` 取得单实例后立即开始监听。`FileRelay` 在窗口恢复会话后按接收顺序交付路径，关闭窗口后丢弃后续回调。主窗口在另存为等对话框期间暂存请求，恢复可操作后依次打开。退出时取消未完成的管道操作，等监听退出再释放互斥体。
 - `UI/`：
   - `NoteEditor`：继承 RichTextBox，窗口类换成 RICHEDIT50W 纯文本模式。对外文本统一用 `\n` 换行，下标与控件一致；读写文本一律用 `GetText`/`SetText`/`ReplaceSelection`，不要用 `Text` 属性。富文本格式快捷键在 `ProcessCmdKey` 中屏蔽。
-  - `UiStyle` 定义界面风格（`Native` 原生、`PlainPaper` 素纸、`Letter` 信笺）的颜色、字体、行距、页边距和横格线，新增风格只需在这里加一项并放进 `All`。`AppSettings.Style` 存标识，未知标识按原生处理。`MainForm.ApplyStyleColors` 给窗口各部分上色，标题栏颜色用 `DwmSetWindowAttribute`（Windows 10 无效）。`AppSettings.FontChosen` 为真时各风格都用用户所选字体。对话框和编辑区选区保持系统颜色。
+  - `UiStyle` 定义界面风格（`Native` 原生、`PlainPaper` 素纸、`Letter` 信笺、`Bamboo` 竹纸、`Lamp` 灯下）的颜色、字体、行距、页边距和横格线，新增风格只需在这里加一项并放进 `All`。`AppSettings.Style` 存标识，未知标识按原生处理。`MainForm.ApplyStyleColors` 给窗口各部分上色，标题栏颜色用 `DwmSetWindowAttribute`（Windows 10 无效）。`AppSettings.FontChosen` 为真时各风格都用用户所选字体。对话框和编辑区选区保持系统颜色。`Dark` 为真的风格还要换深色滚动条（`ApplyScrollBars`）和标题栏按钮，并由 `StyleRenderer` 自绘勾选标记、停用文字和状态栏分隔线。`CreateFont` 在系统没有风格自带字体时改用 `FallbackFontName`。
   - `NoteEditor.ApplyLook` 应用 `EditorLook`。RichEdit 的纯文本模式不能设置行距，所以有行距的风格用富文本模式（`richText`），这时复制和剪切改走 `CopyPlainText`，`{\` 开头的正文经 TOM 写入，避免被当作 RTF 解析。换风格时清空后重新写入正文，撤消记录随之清空，选区、缩放和修改标记保留。其余标签页在切换过去时由 `ApplyViewSettings` 更新。
   - 富文本模式下 `IMF_AUTOFONT` 开启时，不含中文的字体载入耗时随长度的平方增长。`SetText` 要先 `ApplyTextFormat` 再 `ConfigureFonts`，因为换字体会触发 `OnTextChanged` 恢复自动绑定。西文也要用 `AssociateFont` 关联，否则键入的字母变成 Calibri。达到 `SlowFontLength`（262,144）的文档改用 `BulkFont`。
   - 信笺的横格线由 `DrawRules` 在 `WM_PAINT` 之后按首个可见行推算位置画出，依赖各行高度相同。组字过程中不要调用 `GetPositionFromCharIndex`，它会结束组字，位置用 TOM 取得。
@@ -50,6 +50,8 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
   - `MainForm.cs`（窗口、菜单、状态栏、快捷键）、`MainForm.Documents.cs`（标签页、载入、自动保存、手动保存与存档、另存为、关闭、会话）、`MainForm.Commands.cs`（编辑、查找、格式、查看、更新命令）。
   - `SearchResultsPanel` 是主窗口底部的“查找全部”结果列表，用虚拟模式的 `ListView` 自绘。结果由 `TextSearch.FindAll` 得出，与 `ReplaceAll` 替换的位置相同，行内摘录由 `TextSearch.Snippet` 截取。`MainForm` 用 `searchOptions` 记住列表的查找条件，切换标签页时立即重新查找，正文变化后由 `searchTimer` 延迟 300 毫秒更新；此时选中列表项会先更新再定位。
   - 状态栏的字符数和选中字数都取控件下标长度（UTF-16，换行算一个字符），两者口径一致。选中字数只能用 `SelectionLength` 取得。
+  - 状态栏各项宽度由 `FitStatusCells` 分配，提示格占剩余空间，窗口窄时收起次要项目。改变状态栏项目的宽度或可见性后要调用它。不要用 `Spring`，放不下的项目被移出后不会恢复。
+  - `NoteEditor` 在 `WM_SIZE` 后整块重画，否则变窄时右侧留白会残留旧文字。
   - `TabStrip` 自绘标签栏，颜色取自 `UiStyle`，标签绘制和鼠标命中采用同一可视区域。`MainForm` 在激活成功后设置 `SelectedIndex`。关闭需要鼠标在同一标签上按下和松开，拖动标签时按相邻标签的中心位置换位。失去鼠标捕获或增删标签时清除按键状态。界面尺寸统一用 `Dpi.Scale` 换算。
   - `TextPrinter` 用打印页面的绘图对象测量空格和正文。正文区域容纳不了任何文字时提示调整页边距或字号。
   - 对话框继承 `DialogBase`。可调整大小的列表对话框（`HistoryDialog` 存档历史、`TabHistoryDialog` 标签页历史）直接继承 `Form`。

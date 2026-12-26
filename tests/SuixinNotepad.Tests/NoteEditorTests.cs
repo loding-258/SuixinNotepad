@@ -60,7 +60,7 @@ namespace SuixinNotepad.Tests
         private static EditorLook LookOf(UiStyle style)
         {
             var normal = new Font("Consolas", 11f);
-            return new EditorLook(style, style.FontName == null ? normal : new Font(style.FontName, style.FontSize), normal);
+            return new EditorLook(style, style.FontName == null ? normal : style.CreateFont(), normal);
         }
 
         [Fact]

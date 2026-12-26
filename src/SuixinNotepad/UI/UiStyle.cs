@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
 
 namespace SuixinNotepad.UI
 {
@@ -18,6 +20,9 @@ namespace SuixinNotepad.UI
 
         /// <summary>菜单中显示的名称。</summary>
         public string Name { get; }
+
+        /// <summary>深色风格。标题栏按钮和滚动条也要换成系统的深色样式。</summary>
+        public bool Dark { get; private set; }
 
         /// <summary>标签栏、状态栏和结果列表标题的底色。</summary>
         public Color Chrome { get; private set; }
@@ -49,6 +54,15 @@ namespace SuixinNotepad.UI
         /// <summary>选中标签的下划线颜色。为空时用填色的卡片表示选中。</summary>
         public Color TabUnderline { get; private set; }
 
+        /// <summary>选中标签的卡片顶边颜色。为空时不画。</summary>
+        public Color TabTopLine { get; private set; }
+
+        /// <summary>读写出错的标签文字。</summary>
+        public Color Error { get; private set; } = Color.FromArgb(196, 43, 28);
+
+        /// <summary>状态栏中的链接。</summary>
+        public Color Link { get; private set; } = Color.FromArgb(0, 0, 255);
+
         /// <summary>标题栏底色。为空时用系统颜色。</summary>
         public Color Caption { get; private set; }
 
@@ -57,6 +71,9 @@ namespace SuixinNotepad.UI
 
         /// <summary>用户没有另选字体时使用的字体。为 null 时用设置中的字体。</summary>
         public string? FontName { get; private set; }
+
+        /// <summary>系统中没有 FontName 时改用的字体。</summary>
+        public string FallbackFontName { get; private set; } = "Microsoft YaHei UI";
         public float FontSize { get; private set; }
 
         /// <summary>行高相对字号的倍数。为 0 时用字体自身的行高，编辑器保持纯文本模式。</summary>
@@ -138,7 +155,83 @@ namespace SuixinNotepad.UI
             TopMargin = 8,
         };
 
-        public static readonly IReadOnlyList<UiStyle> All = new[] { Native, PlainPaper, Letter };
+        public static readonly UiStyle Bamboo = new UiStyle("Bamboo", "竹纸")
+        {
+            Chrome = Color.FromArgb(239, 242, 226),
+            Menu = Color.FromArgb(239, 242, 226),
+            DropDown = Color.FromArgb(246, 248, 236),
+            Paper = Color.FromArgb(239, 242, 226),
+            Ink = Color.FromArgb(47, 56, 44),
+            TabInk = Color.FromArgb(47, 56, 44),
+            FaintInk = Color.FromArgb(102, 112, 89),
+            Glyph = Color.FromArgb(102, 112, 89),
+            Border = Color.FromArgb(218, 224, 200),
+            TabHover = Color.FromArgb(229, 234, 212),
+            MenuHover = Color.FromArgb(224, 232, 205),
+            MenuHoverBorder = Color.FromArgb(200, 212, 174),
+            MatchBack = Color.FromArgb(240, 218, 140),
+            Selection = Color.FromArgb(208, 223, 182),
+            SelectionInk = Color.FromArgb(47, 56, 44),
+            TabUnderline = Color.FromArgb(86, 120, 58),
+            Caption = Color.FromArgb(239, 242, 226),
+            FontName = "等线",
+            FontSize = 12f,
+            LineSpacing = 1.75f,
+            SideMargin = 44,
+            TopMargin = 14,
+        };
+
+        public static readonly UiStyle Lamp = new UiStyle("Lamp", "灯下")
+        {
+            Dark = true,
+            Chrome = Color.FromArgb(38, 33, 28),
+            Menu = Color.FromArgb(38, 33, 28),
+            DropDown = Color.FromArgb(49, 43, 36),
+            Paper = Color.FromArgb(45, 39, 33),
+            Ink = Color.FromArgb(227, 213, 189),
+            TabInk = Color.FromArgb(227, 213, 189),
+            FaintInk = Color.FromArgb(172, 157, 135),
+            Glyph = Color.FromArgb(172, 157, 135),
+            Border = Color.FromArgb(64, 55, 46),
+            TabHover = Color.FromArgb(52, 45, 38),
+            MenuHover = Color.FromArgb(70, 59, 46),
+            MenuHoverBorder = Color.FromArgb(92, 77, 58),
+            MatchBack = Color.FromArgb(130, 92, 32),
+            Selection = Color.FromArgb(72, 60, 46),
+            SelectionInk = Color.FromArgb(240, 228, 207),
+            TabTopLine = Color.FromArgb(223, 165, 87),
+            Error = Color.FromArgb(240, 128, 108),
+            Link = Color.FromArgb(223, 165, 87),
+            Caption = Color.FromArgb(38, 33, 28),
+            FontName = "Noto Serif SC",
+            FallbackFontName = "宋体",
+            FontSize = 12f,
+            LineSpacing = 1.85f,
+            SideMargin = 44,
+            TopMargin = 14,
+        };
+
+        public static readonly IReadOnlyList<UiStyle> All = new[] { Native, PlainPaper, Letter, Bamboo, Lamp };
+
+        /// <summary>建立风格自带的字体。FontName 为 null 时不能调用。</summary>
+        public Font CreateFont()
+        {
+            var font = new Font(FontName!, FontSize);
+            // 没有这种字体时，GDI+ 会换成不含中文的默认字体
+            if (font.Name != FontFamily.GenericSansSerif.Name) return font;
+            font.Dispose();
+            return new Font(FallbackFontName, FontSize);
+        }
+
+        /// <summary>让控件的滚动条跟随深色或浅色。</summary>
+        public void ApplyScrollBars(Control control)
+        {
+            // 句柄重建后主题会丢失，窗口还没有句柄时由控件自己在建立句柄后再调用
+            if (control.IsHandleCreated) SetWindowTheme(control.Handle, Dark ? "DarkMode_Explorer" : null, null);
+        }
+
+        [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
+        private static extern int SetWindowTheme(IntPtr hWnd, string? appName, string? idList);
 
         /// <summary>按标识查找。设置来自其他版本、没有这种风格时用原生风格。</summary>
         public static UiStyle Find(string id)

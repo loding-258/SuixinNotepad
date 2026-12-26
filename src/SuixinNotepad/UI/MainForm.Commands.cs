@@ -310,7 +310,7 @@ namespace SuixinNotepad.UI
         {
             Font font = CreateEditorFont(settings);
             Font bulkFont = font;
-            if (!settings.FontChosen && style.FontName != null) font = new Font(style.FontName, style.FontSize);
+            if (!settings.FontChosen && style.FontName != null) font = style.CreateFont();
             return new EditorLook(style, font, bulkFont);
         }
 
@@ -328,6 +328,7 @@ namespace SuixinNotepad.UI
             editorHost.BackColor = style.Paper;
             editorHost.Padding = new Padding(0, Dpi.Scale(style.TopMargin), 0, 0);
             tabStrip.Style = style;
+            updateLabel.LinkColor = updateLabel.ActiveLinkColor = updateLabel.VisitedLinkColor = style.Link;
             searchResults.ApplyStyle(style);
             for (int i = 0; i < UiStyle.All.Count; i++)
                 ((ToolStripMenuItem)styleMenu.DropDownItems[i]).Checked = UiStyle.All[i] == style;
@@ -362,7 +363,12 @@ namespace SuixinNotepad.UI
             string total = editor.TextLength.ToString("N0", CultureInfo.CurrentCulture) + " 个字符";
             int selected = editor.SelectionLength;
             charsLabel.Text = selected == 0 ? total : "已选 " + selected.ToString("N0", CultureInfo.CurrentCulture) + " / " + total;
-            charsLabel.Width = Math.Max(Dpi.Scale(CharsWidth), charsLabel.GetPreferredSize(Size.Empty).Width);
+            int charsWidth = Math.Max(Dpi.Scale(CharsWidth), charsLabel.GetPreferredSize(Size.Empty).Width);
+            if (charsWidth != charsLabel.Width)
+            {
+                charsLabel.Width = charsWidth;
+                FitStatusCells();
+            }
             zoomLabel.Text = settings.ZoomPercent + "%";
             lineEndingButton.Text = TextFile.DisplayName(doc.LineEnding);
             encodingButton.Text = doc.Lossy ? doc.Encoding.Name + "（只读）" : doc.Encoding.Name;
@@ -502,6 +508,7 @@ namespace SuixinNotepad.UI
             pendingUpdate = info;
             updateLabel.Text = "新版本 " + info.Version + " 可用";
             updateLabel.Visible = true;
+            FitStatusCells();
             if (manual) InstallUpdate(info);
         }
 

@@ -54,6 +54,7 @@ namespace SuixinNotepad.UI
             list.DrawSubItem += DrawCell;
             list.SelectedIndexChanged += (s, e) => { if (!updating) Raise(MatchSelected); };
             list.ItemActivate += (s, e) => Raise(MatchActivated);
+            list.HandleCreated += (s, e) => style.ApplyScrollBars(list);
             list.ClientSizeChanged += (s, e) => LayoutColumns();
             close.FlatAppearance.BorderSize = 0;
             close.Click += (s, e) => CloseRequested?.Invoke(this, EventArgs.Empty);
@@ -71,6 +72,7 @@ namespace SuixinNotepad.UI
             BackColor = list.BackColor = style.Paper;
             list.ForeColor = style.Ink;
             header.BackColor = style.Chrome;
+            style.ApplyScrollBars(list);
             summary.ForeColor = close.ForeColor = style.TabInk;
             Invalidate(true);
         }
@@ -182,7 +184,7 @@ namespace SuixinNotepad.UI
             Rectangle bounds = Rectangle.Inflate(e.Bounds, -Dpi.Scale(6), 0);
             if (e.ColumnIndex == 0)
             {
-                TextRenderer.DrawText(e.Graphics, e.SubItem.Text, list.Font, bounds, selected ? fore : Color.Gray, CellFlags | TextFormatFlags.Right);
+                TextRenderer.DrawText(e.Graphics, e.SubItem.Text, list.Font, bounds, selected ? fore : style == UiStyle.Native ? Color.Gray : style.FaintInk, CellFlags | TextFormatFlags.Right);
                 return;
             }
 
