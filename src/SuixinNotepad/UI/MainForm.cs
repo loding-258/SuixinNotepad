@@ -17,6 +17,9 @@ namespace SuixinNotepad.UI
         /// <summary>状态栏单元格高度（逻辑像素）。</summary>
         private const int StatusHeight = 24;
 
+        /// <summary>字符数单元格的最小宽度（逻辑像素），数字很长时按内容加宽。</summary>
+        private const int CharsWidth = 150;
+
         private readonly AppPaths paths;
         private readonly AppSettings settings;
         private readonly TabHistory history;
@@ -31,7 +34,7 @@ namespace SuixinNotepad.UI
         private readonly ToolStripStatusLabel messageLabel = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
         private readonly ToolStripStatusLabel updateLabel = new ToolStripStatusLabel { IsLink = true, Visible = false };
         private readonly ToolStripStatusLabel positionLabel = StatusCell(140);
-        private readonly ToolStripStatusLabel charsLabel = StatusCell(110);
+        private readonly ToolStripStatusLabel charsLabel = StatusCell(CharsWidth);
         private readonly ToolStripStatusLabel zoomLabel = StatusCell(56);
         private readonly ToolStripDropDownButton lineEndingButton = new ToolStripDropDownButton { ShowDropDownArrow = false, AutoSize = false, Size = Dpi.Scale(120, StatusHeight) };
         private readonly ToolStripDropDownButton encodingButton = new ToolStripDropDownButton { ShowDropDownArrow = false, AutoSize = false, Size = Dpi.Scale(170, StatusHeight) };

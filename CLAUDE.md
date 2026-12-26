@@ -45,6 +45,7 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
   - `CanHold` 将 U+0000、U+0007、U+2028、U+2029、U+FFF9–U+FFFC、U+FFFE、U+FFFF 标记为无法原样写入编辑器。显示时将 U+0000 换为 U+FFFD，保留后续正文。垂直制表符和 U+FFFD 能原样保存。粘贴统一走 `PastePlainText`（Ctrl+V、Shift+Insert、`WM_PASTE`、菜单），把 U+2028/U+2029 换成换行。Shift+Enter 插入普通换行。
   - `MainForm.cs`（窗口、菜单、状态栏、快捷键）、`MainForm.Documents.cs`（标签页、载入、自动保存、手动保存与存档、另存为、关闭、会话）、`MainForm.Commands.cs`（编辑、查找、格式、查看、更新命令）。
   - `SearchResultsPanel` 是主窗口底部的“查找全部”结果列表，用虚拟模式的 `ListView` 自绘。结果由 `TextSearch.FindAll` 得出，与 `ReplaceAll` 替换的位置相同，行内摘录由 `TextSearch.Snippet` 截取。`MainForm` 用 `searchOptions` 记住列表的查找条件，切换标签页时立即重新查找，正文变化后由 `searchTimer` 延迟 300 毫秒更新；此时选中列表项会先更新再定位。
+  - 状态栏的字符数和选中字数都取控件下标长度（UTF-16，换行算一个字符），两者口径一致。选中字数只能用 `SelectionLength` 取得。
   - `TabStrip` 自绘标签栏，标签绘制和鼠标命中采用同一可视区域。`MainForm` 在激活成功后设置 `SelectedIndex`。关闭需要鼠标在同一标签上按下和松开，拖动标签时按相邻标签的中心位置换位。失去鼠标捕获或增删标签时清除按键状态。界面尺寸统一用 `Dpi.Scale` 换算。
   - `TextPrinter` 用打印页面的绘图对象测量空格和正文。正文区域容纳不了任何文字时提示调整页边距或字号。
   - 对话框继承 `DialogBase`。可调整大小的列表对话框（`HistoryDialog` 存档历史、`TabHistoryDialog` 标签页历史）直接继承 `Form`。

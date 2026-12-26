@@ -316,7 +316,10 @@ namespace SuixinNotepad.UI
             NoteEditor editor = doc.Editor;
             editor.GetCaretLineColumn(out int line, out int column);
             positionLabel.Text = "第 " + line + " 行，第 " + column + " 列";
-            charsLabel.Text = editor.TextLength.ToString("N0", CultureInfo.CurrentCulture) + " 个字符";
+            string total = editor.TextLength.ToString("N0", CultureInfo.CurrentCulture) + " 个字符";
+            int selected = editor.SelectionLength;
+            charsLabel.Text = selected == 0 ? total : "已选 " + selected.ToString("N0", CultureInfo.CurrentCulture) + " / " + total;
+            charsLabel.Width = Math.Max(Dpi.Scale(CharsWidth), charsLabel.GetPreferredSize(Size.Empty).Width);
             zoomLabel.Text = settings.ZoomPercent + "%";
             lineEndingButton.Text = TextFile.DisplayName(doc.LineEnding);
             encodingButton.Text = doc.Lossy ? doc.Encoding.Name + "（只读）" : doc.Encoding.Name;
