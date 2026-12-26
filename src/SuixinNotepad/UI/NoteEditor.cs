@@ -323,25 +323,88 @@ namespace SuixinNotepad.UI
         public void RevealCaret() => SendMessage(Handle, EM_SCROLLCARET, IntPtr.Zero, IntPtr.Zero);
 
         /// <summary>
-        /// 光标所在的逻辑行与列（从 1 开始，不受自动换行影响）。
-        /// 有选区时光标在选区的活动端：从右往左选时在开头，否则在末尾。
+        /// 选中一段文字并让它可见。所在行已经完整露出时不上下滚动，否则把它放在窗口上方三分之一处，
+        /// 前后文都能看到。RichTextBox.ScrollToCaret 总把光标行顶到窗口最上方，不要使用。
         /// </summary>
-        public void GetCaretLineColumn(out int line, out int column)
+        public void SelectAndReveal(int start, int length)
         {
-            dynamic selection = Tom.Selection;
-            int caret;
+            // 设置选区时 RichEdit 会自行滚动，是否需要移动视图要按设置之前的视口判断
+            int viewTop = ScrollTop;
+            Select(start, length);
+            GetCaretLineBounds(out int top, out int bottom);
+            int lineTop = ScrollTop + top;
+            bool wasVisible = lineTop >= viewTop && lineTop + bottom - top <= viewTop + ClientSize.Height;
+            ScrollTop = wasVisible ? viewTop : lineTop - ClientSize.Height / 3;
+            ClampVerticalScroll();
+            RevealCaret();
+        }
+
+        /// <summary>光标所在行没有完整露出时，按最小距离上下滚动，让整行可见。</summary>
+        private void ScrollCaretLineIntoView()
+        {
+            GetCaretLineBounds(out int top, out int bottom);
+            // 一行比窗口还高时以行首为准
+            if (top < 0 || bottom - top > ClientSize.Height) ScrollTop += top;
+            else if (bottom > ClientSize.Height) ScrollTop += bottom - ClientSize.Height;
+        }
+
+        /// <summary>视口顶端在全文中的纵向位置（像素）。</summary>
+        private int ScrollTop
+        {
+            get
+            {
+                var position = new POINT();
+                SendMessage(Handle, EM_GETSCROLLPOS, IntPtr.Zero, ref position);
+                return position.Y;
+            }
+            set
+            {
+                var position = new POINT();
+                SendMessage(Handle, EM_GETSCROLLPOS, IntPtr.Zero, ref position);
+                position.Y = Math.Max(0, value);
+                SendMessage(Handle, EM_SETSCROLLPOS, IntPtr.Zero, ref position);
+            }
+        }
+
+        /// <summary>光标所在行的上下边界（相对编辑区，光标在视口外时也有效）。</summary>
+        private void GetCaretLineBounds(out int top, out int bottom)
+        {
+            dynamic range = CaretRange();
             try
             {
-                caret = ((int)selection.Flags & TomSelStartActive) != 0 ? (int)selection.Start : (int)selection.End;
+                range.GetPoint(TomStart | TomClientCoord | TomAllowOffClient | TA_TOP, out int _, out top);
+                range.GetPoint(TomStart | TomClientCoord | TomAllowOffClient | TA_BOTTOM, out int _, out bottom);
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(range);
+            }
+        }
+
+        /// <summary>光标处的空范围。有选区时光标在选区的活动端：从右往左选时在开头，否则在末尾。调用方负责释放。</summary>
+        private dynamic CaretRange()
+        {
+            dynamic selection = Tom.Selection;
+            try
+            {
+                int caret = ((int)selection.Flags & TomSelStartActive) != 0 ? (int)selection.Start : (int)selection.End;
+                return Tom.Range(caret, caret);
             }
             finally
             {
                 Marshal.ReleaseComObject(selection);
             }
+        }
 
-            dynamic range = Tom.Range(caret, caret);
+        /// <summary>
+        /// 光标所在的逻辑行与列（从 1 开始，不受自动换行影响）。
+        /// </summary>
+        public void GetCaretLineColumn(out int line, out int column)
+        {
+            dynamic range = CaretRange();
             try
             {
+                int caret = (int)range.Start;
                 line = (int)range.GetIndex(TomParagraph);
                 range.StartOf(TomParagraph, 0);
                 column = caret - (int)range.Start + 1;
@@ -395,6 +458,9 @@ namespace SuixinNotepad.UI
                 PastePlainText();
                 return;
             }
+            // 输入法开始组字时查询光标的屏幕位置。光标所在行没有完整露出时，RichEdit 会在回答前
+            // 把这一行滚到窗口顶端，看起来像跳到了空白页，所以先把这一行移入视口。
+            if (m.Msg == WM_IME_REQUEST && (int)m.WParam == IMR_QUERYCHARPOSITION) ScrollCaretLineIntoView();
             base.WndProc(ref m);
             if (m.Msg == WM_SIZE)
             {
@@ -466,13 +532,13 @@ namespace SuixinNotepad.UI
         {
             if (!IsHandleCreated || ClientSize.Height == 0) return;
 
-            SendMessage(Handle, EM_GETSCROLLPOS, IntPtr.Zero, out POINT position);
-            if (position.Y <= 0) return;
+            int top = ScrollTop;
+            if (top <= 0) return;
 
             // RichEdit 可能保留超出新范围的首行；滚动条的位置已经被 Windows 限制，不能用于判断。
             var scroll = new SCROLLINFO { Size = Marshal.SizeOf(typeof(SCROLLINFO)), Mask = SIF_RANGE | SIF_PAGE };
             if (GetScrollInfo(Handle, SB_VERT, ref scroll) && scroll.Page != 0 &&
-                position.Y > Math.Max(scroll.Min, scroll.Max - scroll.Page))
+                top > Math.Max(scroll.Min, scroll.Max - scroll.Page))
                 SendMessage(Handle, WM_VSCROLL, (IntPtr)SB_BOTTOM, IntPtr.Zero);
         }
 
@@ -488,9 +554,16 @@ namespace SuixinNotepad.UI
         private const int WM_VSCROLL = 0x0115;
         private const int WM_MOUSEWHEEL = 0x020A;
         private const int WM_PASTE = 0x0302;
+        private const int WM_IME_REQUEST = 0x0288;
+        private const int IMR_QUERYCHARPOSITION = 6;
         private const int EM_GETOLEINTERFACE = WM_USER + 60;
         private const int TomParagraph = 4;
         private const int TomSelStartActive = 1;
+        private const int TomStart = 32;
+        private const int TomClientCoord = 256;
+        private const int TomAllowOffClient = 512;
+        private const int TA_TOP = 0;
+        private const int TA_BOTTOM = 8;
         private const int GT_RAWTEXT = 4;
         private const int EM_REPLACESEL = 0x00C2;
         private const int EM_SETMARGINS = 0x00D3;
@@ -510,6 +583,7 @@ namespace SuixinNotepad.UI
         private const int EM_GETZOOM = WM_USER + 224;
         private const int EM_SETZOOM = WM_USER + 225;
         private const int EM_GETSCROLLPOS = WM_USER + 221;
+        private const int EM_SETSCROLLPOS = WM_USER + 222;
         private const int SB_VERT = 1;
         private const int SB_BOTTOM = 7;
         private const int SIF_RANGE = 1;
@@ -596,7 +670,7 @@ namespace SuixinNotepad.UI
         private static extern bool GetScrollInfo(IntPtr hWnd, int bar, ref SCROLLINFO info);
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
-        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, out POINT lParam);
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref POINT lParam);
 
         [StructLayout(LayoutKind.Sequential)]
         private struct GETTEXTLENGTHEX

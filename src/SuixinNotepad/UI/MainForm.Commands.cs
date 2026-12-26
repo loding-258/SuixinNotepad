@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
@@ -62,8 +63,7 @@ namespace SuixinNotepad.UI
             if (input == null) return;
 
             int start = TextSearch.LineStart(text, int.Parse(input.Trim(), CultureInfo.InvariantCulture));
-            editor.Select(start, 0);
-            editor.ScrollToCaret();
+            editor.SelectAndReveal(start, 0);
         }
 
         #endregion
@@ -90,14 +90,97 @@ namespace SuixinNotepad.UI
         {
             NoteEditor? editor = Editor;
             if (editor == null) return;
-            string initial = "";
-            if (editor.SelectionLength > 0 && editor.SelectionLength <= 200)
-            {
-                string selected = editor.GetTextRange(editor.SelectionStart, editor.SelectionStart + editor.SelectionLength);
-                if (selected.IndexOf('\n') < 0) initial = selected;
-            }
             if (findDialog == null) findDialog = new FindReplaceDialog(this);
-            findDialog.Open(this, replaceMode, initial, RememberedFindOptions());
+            findDialog.Open(this, replaceMode, SelectedQuery(editor), RememberedFindOptions());
+        }
+
+        /// <summary>可以当作查找内容的选中文字：不跨行、不超过 200 字，否则返回空串。</summary>
+        private static string SelectedQuery(NoteEditor editor)
+        {
+            if (editor.SelectionLength == 0 || editor.SelectionLength > 200) return "";
+            string selected = editor.GetTextRange(editor.SelectionStart, editor.SelectionStart + editor.SelectionLength);
+            return selected.IndexOf('\n') < 0 ? selected : "";
+        }
+
+        /// <summary>Ctrl+Shift+F：列出选中文字的全部匹配。没有选中文字时打开查找窗口。</summary>
+        private void FindAllSelected()
+        {
+            NoteEditor? editor = Editor;
+            if (editor == null) return;
+            FindOptions options = RememberedFindOptions();
+            options.Find = SelectedQuery(editor);
+            if (options.Find.Length == 0) OpenFind(false);
+            else FindAll(options);
+        }
+
+        public bool FindAll(FindOptions options)
+        {
+            NoteEditor? editor = Editor;
+            if (editor == null || options.Find.Length == 0) return false;
+            Remember(options);
+            searchOptions = options;
+            RefreshSearchResults();
+            if (searchResults.MatchCount == 0)
+            {
+                CloseSearchResults();
+                ShowNotFound(options);
+                return false;
+            }
+
+            if (!searchResults.Visible)
+            {
+                searchResults.Height = Math.Min(searchResults.Height, editorHost.Height / 2);
+                searchResults.Visible = searchSplitter.Visible = true;
+            }
+            // 从光标处的匹配开始看，光标之后没有匹配时从头开始
+            int current = 0;
+            int caret = editor.SelectionStart;
+            while (current < searchResults.MatchCount && searchResults.MatchAt(current).Start < caret) current++;
+            if (current == searchResults.MatchCount) current = 0;
+            searchResults.SelectMatch(current);
+            ShowSearchMatch(current);
+            Activate();
+            searchResults.FocusList();
+            return true;
+        }
+
+        /// <summary>按当前标签页的正文重新查找，更新结果列表。</summary>
+        private void RefreshSearchResults()
+        {
+            searchTimer.Stop();
+            if (Editor == null) return;
+            string text = Editor.GetText();
+            searchResults.ShowMatches(text, searchOptions, TextSearch.FindAll(text, searchOptions));
+        }
+
+        /// <summary>在编辑器中选中第 index 处匹配。</summary>
+        private void ShowSearchMatch(int index)
+        {
+            // 正文刚改过、列表还没更新时，先更新再定位
+            if (searchTimer.Enabled)
+            {
+                RefreshSearchResults();
+                if (searchResults.MatchCount == 0) return;
+                index = Math.Min(index, searchResults.MatchCount - 1);
+                searchResults.SelectMatch(index);
+            }
+            Editor?.SelectAndReveal(searchResults.MatchAt(index).Start, searchOptions.Find.Length);
+        }
+
+        private void CloseSearchResults()
+        {
+            // 从查找窗口发起时焦点不在列表中，留在原处
+            bool focused = searchResults.ContainsFocus;
+            searchTimer.Stop();
+            searchResults.Visible = searchSplitter.Visible = false;
+            searchResults.ShowMatches("", searchOptions, new List<SearchMatch>());
+            if (focused) Editor?.Focus();
+        }
+
+        private void ShowNotFound(FindOptions options)
+        {
+            IWin32Window owner = findDialog != null && findDialog.Visible ? (IWin32Window)findDialog : this;
+            MessageBox.Show(owner, "找不到“" + options.Find + "”", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
         }
 
         /// <summary>F3 / Shift+F3：用上次的查找内容继续查找。</summary>
@@ -121,12 +204,10 @@ namespace SuixinNotepad.UI
             int hit = TextSearch.FindNext(editor.GetText(), options, editor.SelectionStart, editor.SelectionLength);
             if (hit < 0)
             {
-                IWin32Window owner = findDialog != null && findDialog.Visible ? (IWin32Window)findDialog : this;
-                MessageBox.Show(owner, "找不到“" + options.Find + "”", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                ShowNotFound(options);
                 return;
             }
-            editor.Select(hit, options.Find.Length);
-            editor.ScrollToCaret();
+            editor.SelectAndReveal(hit, options.Find.Length);
         }
 
         public void Replace(FindOptions options)
@@ -158,14 +239,12 @@ namespace SuixinNotepad.UI
             string result = TextSearch.ReplaceAll(editor.GetText(), options, out int count);
             if (count == 0)
             {
-                IWin32Window owner = findDialog != null && findDialog.Visible ? (IWin32Window)findDialog : this;
-                MessageBox.Show(owner, "找不到“" + options.Find + "”", AppName, MessageBoxButtons.OK, MessageBoxIcon.Information);
+                ShowNotFound(options);
                 return;
             }
             int caret = editor.SelectionStart;
             editor.ReplaceAllUndoable(result);
-            editor.Select(Math.Min(caret, editor.TextLength), 0);
-            editor.ScrollToCaret();
+            editor.SelectAndReveal(Math.Min(caret, editor.TextLength), 0);
             ShowMessage("已替换 " + count + " 处");
         }
 

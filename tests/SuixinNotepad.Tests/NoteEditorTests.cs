@@ -210,6 +210,91 @@ namespace SuixinNotepad.Tests
             });
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        private struct ImeCharPosition
+        {
+            public int Size, CharPos, X, Y, LineHeight, Left, Top, Right, Bottom;
+        }
+
+        /// <summary>微软拼音开始组字时用这个请求查询光标位置，RichEdit 会滚动没有完整露出的光标行。</summary>
+        [Theory]
+        [InlineData(1)]
+        [InlineData(17)]
+        [InlineData(400)]
+        public void 末行被遮住时输入法查询光标位置只滚到末行完整可见(int hiddenPixels)
+        {
+            OnSta(editor =>
+            {
+                Form form = Assert.IsType<Form>(editor.Parent);
+                form.ClientSize = new Size(640, 415);
+                editor.SetText(string.Concat(Enumerable.Repeat("中文正文\n", 200)) + "末行");
+                editor.Select(editor.TextLength, 0);
+                const int verticalScroll = 0x0115;
+                const int scrollToBottom = 7;
+                SendMessage(editor.Handle, verticalScroll, (IntPtr)scrollToBottom, IntPtr.Zero);
+                int bottomY = editor.GetPositionFromCharIndex(0).Y;
+                SetScrollY(editor, -bottomY - hiddenPixels);
+                Assert.Equal(bottomY + hiddenPixels, editor.GetPositionFromCharIndex(0).Y);
+
+                var query = new ImeCharPosition { Size = Marshal.SizeOf(typeof(ImeCharPosition)) };
+                IntPtr buffer = Marshal.AllocHGlobal(query.Size);
+                try
+                {
+                    Marshal.StructureToPtr(query, buffer, false);
+                    const int imeRequest = 0x0288;
+                    const int queryCharPosition = 6;
+                    SendMessage(editor.Handle, imeRequest, (IntPtr)queryCharPosition, buffer);
+                }
+                finally
+                {
+                    Marshal.FreeHGlobal(buffer);
+                }
+
+                Assert.Equal(bottomY, editor.GetPositionFromCharIndex(0).Y);
+            });
+        }
+
+        [Fact]
+        public void 定位匹配时保留上下文且已可见时不滚动()
+        {
+            OnSta(editor =>
+            {
+                Form form = Assert.IsType<Form>(editor.Parent);
+                form.ClientSize = new Size(640, 415);
+                const string row = "中文正文\n";
+                editor.SetText(string.Concat(Enumerable.Repeat(row, 200)));
+
+                editor.SelectAndReveal(100 * row.Length, 2);
+                int middle = editor.GetPositionFromCharIndex(100 * row.Length).Y;
+                Assert.InRange(middle, 415 / 4, 415 / 2);
+
+                editor.SelectAndReveal(101 * row.Length, 2);
+                Assert.Equal(middle, editor.GetPositionFromCharIndex(100 * row.Length).Y);
+
+                // 文末的匹配完整可见，且窗口里仍是满屏正文
+                editor.SelectAndReveal(199 * row.Length, 2);
+                Assert.InRange(editor.GetPositionFromCharIndex(199 * row.Length).Y, 415 / 2, 415 - 15);
+                editor.SelectAndReveal(0, 2);
+                Assert.InRange(editor.GetPositionFromCharIndex(0).Y, 0, 5);
+            });
+        }
+
+        private static void SetScrollY(NoteEditor editor, int y)
+        {
+            const int setScrollPos = 0x0400 + 222;
+            IntPtr point = Marshal.AllocHGlobal(8);
+            try
+            {
+                Marshal.WriteInt32(point, 0, 0);
+                Marshal.WriteInt32(point, 4, y);
+                SendMessage(editor.Handle, setScrollPos, IntPtr.Zero, point);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(point);
+            }
+        }
+
         [Fact]
         public void 垂直制表符和替换字符原样保存()
         {

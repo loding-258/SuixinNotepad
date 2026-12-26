@@ -40,9 +40,11 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
   - `NoteEditor.ConfigureFonts` 在普通笔记中启用双字体关联。所选字体缺少中文字形时关联微软雅黑。一次载入或替换达到 `BulkTextLength`（65,536 个 UTF-16 代码单元）时，先关闭 `IMF_AUTOFONT`，由系统在绘制时补齐缺字，避免中英文频繁交替时逐段绑定字体导致长时间卡顿。编辑、撤销和重做后，`OnTextChanged` 按正文实际长度同步后续输入的字体设置，低于阈值时恢复自动绑定。
   - `NoteEditor` 取文本：全文用 `EM_GETTEXTEX` 的 `GT_RAWTEXT`，范围和光标行列用 TOM（`EM_GETOLEINTERFACE` 取得 ITextDocument，经 `dynamic` 调用）。`GT_DEFAULT` 和 `EM_GETTEXTRANGE` 会把 U+FFFD 换成空格，不能用。光标在选区的活动端，行号是逻辑行，不受自动换行影响。
   - `NoteEditor` 重新排版时（编辑区尺寸、字体、换行或缩放变化），用 `EM_GETSCROLLPOS` 取得实际纵向滚动位置。RichEdit 可能保留旧的视口首行，导致文末贴在顶部并留下大块空白。实际位置超过更新后的底部范围时滚回文末，保留原选区和正文。
-- `NoteEditor` 与输入法：RichEdit 收到 `EM_STREAMOUT` 时会强制结束组字，把未选字的拼音写进正文。RichTextBox 的 `SelectionLength`、`SelectedText`、`Text`、`Rtf` 都走 `EM_STREAMOUT`，所以 `SelectionLength` 已改写为 `EM_EXGETSEL`；`SelectedText`、`Text`、`Rtf` 不要使用。定时器（自动保存、状态栏）在组字过程中也会触发，新增的定时操作要用真实输入法确认不会打断组字。
+  - `NoteEditor` 定位：跳转到某处一律用 `SelectAndReveal`。所在行在原视口中已完整露出时保持视图，否则放在窗口上方三分之一处。是否可见按设置选区之前的视口判断，因为 RichEdit 设置选区时会自行滚动。`RichTextBox.ScrollToCaret` 总把光标行顶到窗口最上方，不要使用。
+- `NoteEditor` 与输入法：RichEdit 收到 `EM_STREAMOUT` 时会强制结束组字，把未选字的拼音写进正文。RichTextBox 的 `SelectionLength`、`SelectedText`、`Text`、`Rtf` 都走 `EM_STREAMOUT`，所以 `SelectionLength` 已改写为 `EM_EXGETSEL`；`SelectedText`、`Text`、`Rtf` 不要使用。定时器（自动保存、状态栏）在组字过程中也会触发，新增的定时操作要用真实输入法确认不会打断组字。微软拼音开始组字时发送 `WM_IME_REQUEST`（`IMR_QUERYCHARPOSITION`）查询光标位置，光标行只要有一个像素没露出，RichEdit 就会把它滚到窗口顶端并越过文末，所以 `WndProc` 先用 `ScrollCaretLineIntoView` 按最小距离滚动，再交给控件回答。
   - `CanHold` 将 U+0000、U+0007、U+2028、U+2029、U+FFF9–U+FFFC、U+FFFE、U+FFFF 标记为无法原样写入编辑器。显示时将 U+0000 换为 U+FFFD，保留后续正文。垂直制表符和 U+FFFD 能原样保存。粘贴统一走 `PastePlainText`（Ctrl+V、Shift+Insert、`WM_PASTE`、菜单），把 U+2028/U+2029 换成换行。Shift+Enter 插入普通换行。
   - `MainForm.cs`（窗口、菜单、状态栏、快捷键）、`MainForm.Documents.cs`（标签页、载入、自动保存、手动保存与存档、另存为、关闭、会话）、`MainForm.Commands.cs`（编辑、查找、格式、查看、更新命令）。
+  - `SearchResultsPanel` 是主窗口底部的“查找全部”结果列表，用虚拟模式的 `ListView` 自绘。结果由 `TextSearch.FindAll` 得出，与 `ReplaceAll` 替换的位置相同，行内摘录由 `TextSearch.Snippet` 截取。`MainForm` 用 `searchOptions` 记住列表的查找条件，切换标签页时立即重新查找，正文变化后由 `searchTimer` 延迟 300 毫秒更新；此时选中列表项会先更新再定位。
   - `TabStrip` 自绘标签栏，标签绘制和鼠标命中采用同一可视区域。`MainForm` 在激活成功后设置 `SelectedIndex`。关闭需要鼠标在同一标签上按下和松开，拖动标签时按相邻标签的中心位置换位。失去鼠标捕获或增删标签时清除按键状态。界面尺寸统一用 `Dpi.Scale` 换算。
   - `TextPrinter` 用打印页面的绘图对象测量空格和正文。正文区域容纳不了任何文字时提示调整页边距或字号。
   - 对话框继承 `DialogBase`。可调整大小的列表对话框（`HistoryDialog` 存档历史、`TabHistoryDialog` 标签页历史）直接继承 `Form`。

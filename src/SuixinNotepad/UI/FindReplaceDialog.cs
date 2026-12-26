@@ -10,13 +10,16 @@ namespace SuixinNotepad.UI
         /// <summary>查找并选中下一个匹配；找不到时由宿主提示。</summary>
         void FindNext(FindOptions options);
 
+        /// <summary>在主窗口中列出全部匹配。找不到时由宿主提示并返回 false。</summary>
+        bool FindAll(FindOptions options);
+
         /// <summary>当前选区正好是匹配时替换它，然后查找下一个。</summary>
         void Replace(FindOptions options);
 
         void ReplaceAll(FindOptions options);
     }
 
-    /// <summary>非模态的查找/替换对话框，布局与 Windows 记事本一致。</summary>
+    /// <summary>非模态的查找/替换对话框，布局与 Windows 记事本相近。</summary>
     internal sealed class FindReplaceDialog : DialogBase
     {
         private readonly IFindHost host;
@@ -29,6 +32,7 @@ namespace SuixinNotepad.UI
         private readonly RadioButton down = new RadioButton { Text = "向下(&D)", AutoSize = true, Checked = true };
         private readonly GroupBox direction = new GroupBox { Text = "方向", AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink };
         private readonly Button findNext = MakeButton("查找下一个(&F)");
+        private readonly Button findAll = MakeButton("查找全部(&L)");
         private readonly Button replace = MakeButton("替换(&R)");
         private readonly Button replaceAll = MakeButton("全部替换(&A)");
         private readonly Button cancel = MakeButton("取消");
@@ -65,7 +69,7 @@ namespace SuixinNotepad.UI
             left.Controls.Add(options);
 
             var buttons = MakeButtonColumn();
-            buttons.Controls.AddRange(new Control[] { findNext, replace, replaceAll, cancel });
+            buttons.Controls.AddRange(new Control[] { findNext, findAll, replace, replaceAll, cancel });
 
             var root = MakeTable(2);
             root.Controls.Add(left, 0, 0);
@@ -76,6 +80,7 @@ namespace SuixinNotepad.UI
             CancelButton = cancel;
 
             findNext.Click += (s, e) => host.FindNext(ReadOptions());
+            findAll.Click += (s, e) => { if (host.FindAll(ReadOptions())) Hide(); };
             replace.Click += (s, e) => host.Replace(ReadOptions());
             replaceAll.Click += (s, e) => host.ReplaceAll(ReadOptions());
             cancel.Click += (s, e) => Hide();
@@ -152,7 +157,7 @@ namespace SuixinNotepad.UI
         private void UpdateButtons()
         {
             bool any = findBox.TextLength > 0;
-            findNext.Enabled = replace.Enabled = replaceAll.Enabled = any;
+            findNext.Enabled = findAll.Enabled = replace.Enabled = replaceAll.Enabled = any;
         }
     }
 }

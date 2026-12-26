@@ -280,7 +280,7 @@ namespace SuixinNotepad.UI
             if (editor.GetTextRange(0, Math.Min(4, editor.TextLength)) != ".LOG") return;
             editor.Select(editor.TextLength, 0);
             editor.ReplaceSelection("\n" + DateTimeStamp() + "\n");
-            editor.ScrollToCaret();
+            editor.RevealCaret();
         }
 
         #endregion
@@ -339,6 +339,7 @@ namespace SuixinNotepad.UI
                 editor.Select(start, length);
                 editor.RevealCaret();
             }
+            if (searchResults.Visible) RefreshSearchResults();
             tabStrip.SelectedIndex = docs.IndexOf(doc);
             UpdateWindowTitle();
             UpdateStatus();
@@ -402,6 +403,7 @@ namespace SuixinNotepad.UI
             }
 
             editor.TextChanged += (s, e) => OnEditorTextChanged(doc);
+            editor.TextChanged += (s, e) => { if (doc == active && searchResults.Visible) RestartTimer(searchTimer); };
             editor.SelectionChanged += (s, e) => { if (doc == active) RestartTimer(statusTimer); };
             editor.ZoomChangedByUser += (s, e) =>
             {
@@ -1226,7 +1228,7 @@ namespace SuixinNotepad.UI
             ApplyDecoded(doc, editor, decoded);
             CompleteWrite(doc, decoded.Encoding);
             editor.Select(0, 0);
-            editor.ScrollToCaret();
+            editor.RevealCaret();
             doc.RefreshTitle();
             UpdateTab(doc);
             UpdateStatus();
@@ -1347,8 +1349,7 @@ namespace SuixinNotepad.UI
             {
                 suppressTextEvents = false;
             }
-            editor.Select(Math.Min(start, editor.TextLength), 0);
-            editor.ScrollToCaret();
+            editor.SelectAndReveal(Math.Min(start, editor.TextLength), 0);
             ApplyDecoded(doc, editor, content);
             doc.DiskStamp = stamp;
             doc.Dirty = false;

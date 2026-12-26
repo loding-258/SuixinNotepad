@@ -24,6 +24,8 @@ namespace SuixinNotepad.UI
         private readonly List<NoteDocument> docs = new List<NoteDocument>();
         private readonly TabStrip tabStrip = new TabStrip { Dock = DockStyle.Top };
         private readonly Panel editorHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, AllowDrop = true };
+        private readonly SearchResultsPanel searchResults = new SearchResultsPanel { Dock = DockStyle.Bottom, Height = Dpi.Scale(200) };
+        private readonly Splitter searchSplitter = new Splitter { Dock = DockStyle.Bottom, Height = Dpi.Scale(5), MinSize = Dpi.Scale(80), MinExtra = Dpi.Scale(80), Visible = false };
         private readonly MenuStrip menu = new MenuStrip();
         private readonly StatusStrip status = new StatusStrip { SizingGrip = true, AutoSize = false, Height = Dpi.Scale(StatusHeight + 2) };
         private readonly ToolStripStatusLabel messageLabel = new ToolStripStatusLabel { Spring = true, TextAlign = ContentAlignment.MiddleLeft };
@@ -36,6 +38,7 @@ namespace SuixinNotepad.UI
         private readonly Timer autosaveTimer = new Timer { Interval = 1500 };
         private readonly Timer retryTimer = new Timer { Interval = 10000 };
         private readonly Timer statusTimer = new Timer { Interval = 120 };
+        private readonly Timer searchTimer = new Timer { Interval = 300 };
         private readonly Timer messageTimer = new Timer { Interval = 5000 };
         private readonly Timer incomingFilesTimer = new Timer { Interval = 100 };
         private readonly Queue<string[]> incomingFiles = new Queue<string[]>();
@@ -47,6 +50,9 @@ namespace SuixinNotepad.UI
         private Font editorFont;
         private NoteDocument? tabMenuDocument;
         private FindReplaceDialog? findDialog;
+
+        /// <summary>查找结果列表使用的查找条件。</summary>
+        private FindOptions searchOptions = new FindOptions();
         private string lastSessionJson = "";
         private string lastHistoryJson = "";
         private UpdateInfo? pendingUpdate;
@@ -91,6 +97,8 @@ namespace SuixinNotepad.UI
             tabStrip.Font = Font;
 
             Controls.Add(editorHost);
+            Controls.Add(searchSplitter);
+            Controls.Add(searchResults);
             Controls.Add(tabStrip);
             Controls.Add(menu);
             Controls.Add(status);
@@ -113,6 +121,14 @@ namespace SuixinNotepad.UI
                 target.DragDrop += OnFileDragDrop;
             }
 
+            searchResults.MatchSelected += ShowSearchMatch;
+            searchResults.MatchActivated += index =>
+            {
+                ShowSearchMatch(index);
+                Editor?.Focus();
+            };
+            searchResults.CloseRequested += (s, e) => CloseSearchResults();
+            searchTimer.Tick += (s, e) => RefreshSearchResults();
             autosaveTimer.Tick += (s, e) => AutosaveTick();
             retryTimer.Tick += (s, e) => AutosaveTick();
             statusTimer.Tick += (s, e) => { statusTimer.Stop(); UpdateStatus(); };
@@ -218,6 +234,7 @@ namespace SuixinNotepad.UI
                 Item("查找(&F)...", (s, e) => OpenFind(false), Keys.Control | Keys.F),
                 Item("查找下一个(&N)", (s, e) => FindAgain(false), Keys.F3),
                 Item("查找上一个(&V)", (s, e) => FindAgain(true), Keys.Shift | Keys.F3),
+                Item("查找全部(&I)", (s, e) => FindAllSelected(), Keys.Control | Keys.Shift | Keys.F),
                 Item("替换(&R)...", (s, e) => OpenFind(true), Keys.Control | Keys.H),
                 Item("转到(&G)...", (s, e) => GoToLine(), Keys.Control | Keys.G),
                 new ToolStripSeparator(),
@@ -568,6 +585,7 @@ namespace SuixinNotepad.UI
                 retryTimer.Dispose();
                 statusTimer.Dispose();
                 messageTimer.Dispose();
+                searchTimer.Dispose();
                 incomingFilesTimer.Dispose();
                 editorFont.Dispose();
                 findDialog?.Dispose();
