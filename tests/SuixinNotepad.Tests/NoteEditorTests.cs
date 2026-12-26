@@ -255,22 +255,54 @@ namespace SuixinNotepad.Tests
                 SetScrollY(editor, -bottomY - hiddenPixels);
                 Assert.Equal(bottomY + hiddenPixels, editor.GetPositionFromCharIndex(0).Y);
 
-                var query = new ImeCharPosition { Size = Marshal.SizeOf(typeof(ImeCharPosition)) };
-                IntPtr buffer = Marshal.AllocHGlobal(query.Size);
-                try
-                {
-                    Marshal.StructureToPtr(query, buffer, false);
-                    const int imeRequest = 0x0288;
-                    const int queryCharPosition = 6;
-                    SendMessage(editor.Handle, imeRequest, (IntPtr)queryCharPosition, buffer);
-                }
-                finally
-                {
-                    Marshal.FreeHGlobal(buffer);
-                }
+                QueryImeCharPosition(editor, 0);
 
                 Assert.Equal(bottomY, editor.GetPositionFromCharIndex(0).Y);
             });
+        }
+
+        [Theory]
+        [InlineData(2)]
+        [InlineData(5)]
+        public void 拼音折到窗口外的下一行时查询位置不滚动(int charPos)
+        {
+            OnEveryStyle(editor =>
+            {
+                Form form = Assert.IsType<Form>(editor.Parent);
+                form.ClientSize = new Size(640, 415);
+                editor.WrapLines = true;
+                string before = string.Concat(Enumerable.Repeat("短句\n\n", 20));
+                editor.SetText(before + new string('写', 300) + "\n\n下一段");
+                int line = editor.GetLineFromCharIndex(before.Length) + 2;
+                int nextRow = editor.GetFirstCharIndexFromLine(line + 1);
+                editor.Select(nextRow - 1, 0);
+                // 光标所在行的底边与窗口底边对齐，下一行刚好在窗口外
+                int origin = editor.GetPositionFromCharIndex(0).Y;
+                SetScrollY(editor, editor.GetPositionFromCharIndex(nextRow).Y - origin - editor.ClientSize.Height);
+                int top = editor.GetPositionFromCharIndex(0).Y;
+
+                QueryImeCharPosition(editor, charPos);
+
+                Assert.Equal(top, editor.GetPositionFromCharIndex(0).Y);
+            });
+        }
+
+        /// <summary>模拟输入法查询组字中第 charPos 个字符的屏幕位置。</summary>
+        private static void QueryImeCharPosition(NoteEditor editor, int charPos)
+        {
+            var query = new ImeCharPosition { Size = Marshal.SizeOf(typeof(ImeCharPosition)), CharPos = charPos };
+            IntPtr buffer = Marshal.AllocHGlobal(query.Size);
+            try
+            {
+                Marshal.StructureToPtr(query, buffer, false);
+                const int imeRequest = 0x0288;
+                const int queryCharPosition = 6;
+                SendMessage(editor.Handle, imeRequest, (IntPtr)queryCharPosition, buffer);
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(buffer);
+            }
         }
 
         [Fact]

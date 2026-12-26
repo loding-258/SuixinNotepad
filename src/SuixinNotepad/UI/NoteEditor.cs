@@ -479,6 +479,59 @@ namespace SuixinNotepad.UI
             else if (bottom > ClientSize.Height) ScrollTop += bottom - ClientSize.Height;
         }
 
+        /// <summary>
+        /// 回答输入法对组字中某个字符屏幕位置的查询，用来放置候选框。
+        /// 不能交给 RichEdit 回答：所查字符没有完整露出，或拼音折到下一行、新字母还没写入正文时，
+        /// 它会先滚动，把光标所在行顶到窗口第一行。
+        /// </summary>
+        private bool AnswerImeCharPosition(IntPtr request)
+        {
+            var info = (IMECHARPOSITION)Marshal.PtrToStructure(request, typeof(IMECHARPOSITION));
+            if (info.Size < Marshal.SizeOf(typeof(IMECHARPOSITION))) return false;
+
+            ScrollCaretLineIntoView();
+            // 字符序号从组字开头算起。以光标为基准换算，查询早于正文更新时得到的仍是光标处
+            int index = Math.Max(0, Math.Min(GetCaretIndex() + info.CharPos - CompositionCursor(), TextLength));
+            dynamic range = Tom.Range(index, index);
+            int x, top, bottom;
+            try
+            {
+                range.GetPoint(TomStart | TomClientCoord | TomAllowOffClient | TA_TOP, out x, out top);
+                range.GetPoint(TomStart | TomClientCoord | TomAllowOffClient | TA_BOTTOM, out int _, out bottom);
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(range);
+            }
+
+            Point origin = PointToScreen(new Point(x, top));
+            Rectangle document = RectangleToScreen(ClientRectangle);
+            info.X = origin.X;
+            info.Y = origin.Y;
+            info.LineHeight = bottom - top;
+            info.Left = document.Left;
+            info.Top = document.Top;
+            info.Right = document.Right;
+            info.Bottom = document.Bottom;
+            Marshal.StructureToPtr(info, request, false);
+            return true;
+        }
+
+        /// <summary>光标在组字串中的位置，没有组字时为 0。</summary>
+        private int CompositionCursor()
+        {
+            IntPtr context = ImmGetContext(Handle);
+            if (context == IntPtr.Zero) return 0;
+            try
+            {
+                return Math.Max(0, ImmGetCompositionString(context, GCS_CURSORPOS, IntPtr.Zero, 0));
+            }
+            finally
+            {
+                ImmReleaseContext(Handle, context);
+            }
+        }
+
         /// <summary>视口顶端在全文中的纵向位置（像素）。</summary>
         private int ScrollTop
         {
@@ -524,14 +577,20 @@ namespace SuixinNotepad.UI
             }
         }
 
-        /// <summary>光标处的空范围。有选区时光标在选区的活动端：从右往左选时在开头，否则在末尾。调用方负责释放。</summary>
+        /// <summary>光标处的空范围，调用方负责释放。</summary>
         private dynamic CaretRange()
+        {
+            int caret = GetCaretIndex();
+            return Tom.Range(caret, caret);
+        }
+
+        /// <summary>光标的下标。有选区时光标在选区的活动端：从右往左选时在开头，否则在末尾。</summary>
+        private int GetCaretIndex()
         {
             dynamic selection = Tom.Selection;
             try
             {
-                int caret = ((int)selection.Flags & TomSelStartActive) != 0 ? (int)selection.Start : (int)selection.End;
-                return Tom.Range(caret, caret);
+                return ((int)selection.Flags & TomSelStartActive) != 0 ? (int)selection.Start : (int)selection.End;
             }
             finally
             {
@@ -632,9 +691,11 @@ namespace SuixinNotepad.UI
                 CopyPlainText(cut: m.Msg == WM_CUT);
                 return;
             }
-            // 输入法开始组字时查询光标的屏幕位置。光标所在行没有完整露出时，RichEdit 会在回答前
-            // 把这一行滚到窗口顶端，看起来像跳到了空白页，所以先把这一行移入视口。
-            if (m.Msg == WM_IME_REQUEST && (int)m.WParam == IMR_QUERYCHARPOSITION) ScrollCaretLineIntoView();
+            if (m.Msg == WM_IME_REQUEST && (int)m.WParam == IMR_QUERYCHARPOSITION)
+            {
+                m.Result = AnswerImeCharPosition(m.LParam) ? (IntPtr)1 : IntPtr.Zero;
+                return;
+            }
             base.WndProc(ref m);
             if (m.Msg == WM_PAINT && look != null && !look.Style.Rule.IsEmpty) DrawRules(look.Style.Rule);
             if (m.Msg == WM_SIZE)
@@ -758,6 +819,7 @@ namespace SuixinNotepad.UI
         private const int WM_PASTE = 0x0302;
         private const int WM_IME_REQUEST = 0x0288;
         private const int IMR_QUERYCHARPOSITION = 6;
+        private const int GCS_CURSORPOS = 0x0080;
         private const int EM_GETOLEINTERFACE = WM_USER + 60;
         private const int TomParagraph = 4;
         private const int TomSelStartActive = 1;
@@ -877,6 +939,29 @@ namespace SuixinNotepad.UI
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref PARAFORMAT2 lParam);
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct IMECHARPOSITION
+        {
+            public int Size;
+            public int CharPos;
+            public int X;
+            public int Y;
+            public int LineHeight;
+            public int Left;
+            public int Top;
+            public int Right;
+            public int Bottom;
+        }
+
+        [DllImport("imm32.dll")]
+        private static extern IntPtr ImmGetContext(IntPtr hWnd);
+
+        [DllImport("imm32.dll")]
+        private static extern bool ImmReleaseContext(IntPtr hWnd, IntPtr context);
+
+        [DllImport("imm32.dll", CharSet = CharSet.Unicode)]
+        private static extern int ImmGetCompositionString(IntPtr context, int index, IntPtr buffer, int length);
 
         [DllImport("user32.dll")]
         private static extern bool HideCaret(IntPtr hWnd);
