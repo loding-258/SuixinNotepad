@@ -21,10 +21,17 @@ namespace SuixinNotepad.Core
         [DataMember] public bool AutoCleanup { get; set; }
 
         [DataMember] public bool WordWrap { get; set; }
+
+        /// <summary>界面风格的标识，见 UiStyle。</summary>
+        [DataMember] public string Style { get; set; } = "";
+
         [DataMember] public bool ShowStatusBar { get; set; }
         [DataMember] public string FontName { get; set; } = "";
         [DataMember] public float FontSize { get; set; }
         [DataMember] public int FontStyle { get; set; }
+
+        /// <summary>用户选过字体。没有选过时，界面风格可以使用自带的字体。</summary>
+        [DataMember] public bool FontChosen { get; set; }
 
         /// <summary>缩放百分比。</summary>
         [DataMember] public int ZoomPercent { get; set; }
@@ -59,12 +66,14 @@ namespace SuixinNotepad.Core
         [OnDeserialized]
         private void OnDeserialized(StreamingContext context)
         {
-            if (NotesFolder == null || FontName == null || UpdateSource == null || FindText == null || ReplaceText == null)
+            if (NotesFolder == null || FontName == null || UpdateSource == null || FindText == null || ReplaceText == null || Style == null)
                 throw new SerializationException("设置文件中有字段为空。");
             if (NotesFolder.Length == 0 || FontName.Length == 0)
                 throw new SerializationException("设置文件中缺少默认保存位置或字体。");
             if (float.IsNaN(FontSize) || FontSize <= 0 || FontSize > MaxFontSize)
                 throw new SerializationException("设置文件中的字号无效：" + FontSize);
+            // 以前的版本没有记录是否选过字体，字体不是默认值就说明选过
+            if (FontName != DefaultFontName || FontSize != DefaultFontSize || FontStyle != 0) FontChosen = true;
             // 以前的版本把 GitHub 地址写进了设置文件；清空后跟随程序内置的地址，仓库改名时不必再迁移
             if (string.Equals(UpdateSource, FormerUpdateSource, StringComparison.OrdinalIgnoreCase) ||
                 string.Equals(UpdateSource, DefaultUpdateSource, StringComparison.OrdinalIgnoreCase))
@@ -90,10 +99,12 @@ namespace SuixinNotepad.Core
             AutoBackup = true;
             AutoCleanup = true;
             WordWrap = true;
+            Style = "Native";
             ShowStatusBar = true;
             FontName = DefaultFontName;
             FontSize = DefaultFontSize;
             FontStyle = 0;
+            FontChosen = false;
             ZoomPercent = 100;
             WindowWidth = 0;
             WindowHeight = 0;

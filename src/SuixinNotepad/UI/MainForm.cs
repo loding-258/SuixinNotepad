@@ -26,7 +26,7 @@ namespace SuixinNotepad.UI
         private readonly BackupStore backups;
         private readonly List<NoteDocument> docs = new List<NoteDocument>();
         private readonly TabStrip tabStrip = new TabStrip { Dock = DockStyle.Top };
-        private readonly Panel editorHost = new Panel { Dock = DockStyle.Fill, BackColor = Color.White, AllowDrop = true };
+        private readonly Panel editorHost = new Panel { Dock = DockStyle.Fill, AllowDrop = true };
         private readonly SearchResultsPanel searchResults = new SearchResultsPanel { Dock = DockStyle.Bottom, Height = Dpi.Scale(200) };
         private readonly Splitter searchSplitter = new Splitter { Dock = DockStyle.Bottom, Height = Dpi.Scale(5), MinSize = Dpi.Scale(80), MinExtra = Dpi.Scale(80), Visible = false };
         private readonly MenuStrip menu = new MenuStrip();
@@ -50,7 +50,11 @@ namespace SuixinNotepad.UI
         private readonly TextPrinter printer = new TextPrinter();
 
         private NoteDocument? active;
-        private Font editorFont;
+        private readonly ToolStripMenuItem styleMenu = new ToolStripMenuItem("界面风格(&T)");
+        private UiStyle style;
+
+        /// <summary>当前风格下编辑器的外观。换风格后，其余标签页在切换过去之前仍引用旧的外观，所以旧字体不主动释放。</summary>
+        private EditorLook look;
         private NoteDocument? tabMenuDocument;
         private FindReplaceDialog? findDialog;
 
@@ -76,7 +80,8 @@ namespace SuixinNotepad.UI
             this.history = history;
             settings.ZoomPercent = Math.Max(NoteEditor.MinZoom, Math.Min(NoteEditor.MaxZoom, settings.ZoomPercent));
             backups = new BackupStore(paths.BackupRoot);
-            editorFont = CreateEditorFont(settings);
+            style = UiStyle.Find(settings.Style);
+            look = CreateLook();
 
             Text = AppName;
             Font = SystemFonts.MessageBoxFont;
@@ -93,10 +98,6 @@ namespace SuixinNotepad.UI
             BuildStatusBar();
             BuildContextMenus();
 
-            menu.Renderer = new ToolStripProfessionalRenderer(new LightColorTable());
-            status.Renderer = menu.Renderer;
-            menu.BackColor = Color.White;
-            status.BackColor = Color.FromArgb(243, 243, 243);
             tabStrip.Font = Font;
 
             Controls.Add(editorHost);
@@ -138,6 +139,7 @@ namespace SuixinNotepad.UI
             messageTimer.Tick += (s, e) => { messageTimer.Stop(); messageLabel.Text = ""; };
             incomingFilesTimer.Tick += (s, e) => OpenPendingFiles();
 
+            ApplyStyleColors();
             RestoreWindowBounds();
             // 窗口显示并完成布局后再载入首个标签页，RichEdit 才能按实际编辑区域排版和滚动。
             Shown += (s, e) =>
@@ -279,7 +281,9 @@ namespace SuixinNotepad.UI
             statusBarItem = Item("状态栏(&S)", (s, e) => SetStatusBarVisible(!settings.ShowStatusBar));
             statusBarItem.Checked = settings.ShowStatusBar;
             var view = new ToolStripMenuItem("查看(&V)");
-            view.DropDownItems.AddRange(new ToolStripItem[] { zoom, statusBarItem });
+            view.DropDownItems.AddRange(new ToolStripItem[] { zoom, statusBarItem, new ToolStripSeparator(), styleMenu });
+            foreach (UiStyle choice in UiStyle.All)
+                styleMenu.DropDownItems.Add(Item(choice.Name, (s, e) => ChangeStyle(choice)));
 
             var help = new ToolStripMenuItem("帮助(&H)");
             help.DropDownItems.AddRange(new ToolStripItem[]
@@ -555,6 +559,27 @@ namespace SuixinNotepad.UI
             }
         }
 
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hWnd, int attribute, ref int value, int size);
+
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            ApplyCaptionColor();
+        }
+
+        /// <summary>标题栏颜色跟随风格。Windows 10 不支持这项设置，调用失败时保持系统颜色。</summary>
+        private void ApplyCaptionColor()
+        {
+            const int captionColor = 35;
+            const int textColor = 36;
+            const int systemDefault = -1;
+            int caption = style.Caption.IsEmpty ? systemDefault : ColorTranslator.ToWin32(style.Caption);
+            int text = style.Caption.IsEmpty ? systemDefault : ColorTranslator.ToWin32(style.Ink);
+            DwmSetWindowAttribute(Handle, captionColor, ref caption, sizeof(int));
+            DwmSetWindowAttribute(Handle, textColor, ref text, sizeof(int));
+        }
+
         [DllImport("user32.dll")]
         private static extern bool IsWindowEnabled(IntPtr hWnd);
 
@@ -590,7 +615,6 @@ namespace SuixinNotepad.UI
                 messageTimer.Dispose();
                 searchTimer.Dispose();
                 incomingFilesTimer.Dispose();
-                editorFont.Dispose();
                 findDialog?.Dispose();
             }
             base.Dispose(disposing);
@@ -598,35 +622,58 @@ namespace SuixinNotepad.UI
 
         #endregion
 
-        /// <summary>菜单与状态栏的浅色配色，接近 Windows 11 记事本。</summary>
-        private sealed class LightColorTable : ProfessionalColorTable
+        /// <summary>按界面风格绘制菜单与状态栏。</summary>
+        private sealed class StyleRenderer : ToolStripProfessionalRenderer
         {
-            private static readonly Color Hover = Color.FromArgb(229, 241, 251);
-            private static readonly Color HoverBorder = Color.FromArgb(204, 228, 247);
+            private readonly UiStyle style;
 
-            public override Color MenuStripGradientBegin => Color.White;
-            public override Color MenuStripGradientEnd => Color.White;
-            public override Color StatusStripGradientBegin => Color.FromArgb(243, 243, 243);
-            public override Color StatusStripGradientEnd => Color.FromArgb(243, 243, 243);
-            public override Color ToolStripDropDownBackground => Color.White;
-            public override Color ImageMarginGradientBegin => Color.White;
-            public override Color ImageMarginGradientMiddle => Color.White;
-            public override Color ImageMarginGradientEnd => Color.White;
-            public override Color MenuItemSelected => Hover;
-            public override Color MenuItemBorder => HoverBorder;
-            public override Color MenuItemSelectedGradientBegin => Hover;
-            public override Color MenuItemSelectedGradientEnd => Hover;
-            public override Color MenuItemPressedGradientBegin => Hover;
-            public override Color MenuItemPressedGradientEnd => Hover;
-            public override Color MenuBorder => Color.FromArgb(204, 204, 204);
-            public override Color ButtonSelectedHighlight => Hover;
-            public override Color ButtonSelectedGradientBegin => Hover;
-            public override Color ButtonSelectedGradientEnd => Hover;
-            public override Color ButtonSelectedBorder => HoverBorder;
-            public override Color ButtonPressedGradientBegin => HoverBorder;
-            public override Color ButtonPressedGradientEnd => HoverBorder;
-            public override Color SeparatorDark => Color.FromArgb(220, 220, 220);
-            public override Color SeparatorLight => Color.White;
+            public StyleRenderer(UiStyle style) : base(new StyleColorTable(style))
+            {
+                this.style = style;
+            }
+
+            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+            {
+                bool link = e.Item is ToolStripStatusLabel label && label.IsLink;
+                if (style != UiStyle.Native && e.Item.Enabled && !link) e.TextColor = style.Ink;
+                base.OnRenderItemText(e);
+            }
+        }
+
+        private sealed class StyleColorTable : ProfessionalColorTable
+        {
+            private readonly UiStyle style;
+
+            public StyleColorTable(UiStyle style)
+            {
+                this.style = style;
+            }
+
+            public override Color MenuStripGradientBegin => style.Menu;
+            public override Color MenuStripGradientEnd => style.Menu;
+            public override Color StatusStripGradientBegin => style.Chrome;
+            public override Color StatusStripGradientEnd => style.Chrome;
+            public override Color ToolStripDropDownBackground => style.DropDown;
+            public override Color ImageMarginGradientBegin => style.DropDown;
+            public override Color ImageMarginGradientMiddle => style.DropDown;
+            public override Color ImageMarginGradientEnd => style.DropDown;
+            public override Color MenuItemSelected => style.MenuHover;
+            public override Color MenuItemBorder => style.MenuHoverBorder;
+            public override Color MenuItemSelectedGradientBegin => style.MenuHover;
+            public override Color MenuItemSelectedGradientEnd => style.MenuHover;
+            public override Color MenuItemPressedGradientBegin => style.MenuHover;
+            public override Color MenuItemPressedGradientEnd => style.MenuHover;
+            public override Color MenuBorder => style == UiStyle.Native ? Color.FromArgb(204, 204, 204) : style.MenuHoverBorder;
+            public override Color ButtonSelectedHighlight => style.MenuHover;
+            public override Color ButtonSelectedGradientBegin => style.MenuHover;
+            public override Color ButtonSelectedGradientEnd => style.MenuHover;
+            public override Color ButtonSelectedBorder => style.MenuHoverBorder;
+            public override Color ButtonPressedGradientBegin => style.MenuHoverBorder;
+            public override Color ButtonPressedGradientEnd => style.MenuHoverBorder;
+            public override Color CheckBackground => style == UiStyle.Native ? base.CheckBackground : style.MenuHover;
+            public override Color CheckSelectedBackground => style == UiStyle.Native ? base.CheckSelectedBackground : style.MenuHoverBorder;
+            public override Color SeparatorDark => style.Border;
+            public override Color SeparatorLight => style.DropDown;
         }
     }
 }

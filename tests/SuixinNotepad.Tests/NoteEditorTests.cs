@@ -44,10 +44,29 @@ namespace SuixinNotepad.Tests
             if (error != null) ExceptionDispatchInfo.Capture(error).Throw();
         }
 
+        /// <summary>类纸风格使用富文本模式，正文的存取、撤消和滚动应与原生风格一致。</summary>
+        private static void OnEveryStyle(Action<NoteEditor> test)
+        {
+            foreach (UiStyle style in UiStyle.All)
+            {
+                OnSta(editor =>
+                {
+                    editor.ApplyLook(LookOf(style));
+                    test(editor);
+                });
+            }
+        }
+
+        private static EditorLook LookOf(UiStyle style)
+        {
+            var normal = new Font("Consolas", 11f);
+            return new EditorLook(style, style.FontName == null ? normal : new Font(style.FontName, style.FontSize), normal);
+        }
+
         [Fact]
         public void 读写全文时换行统一为LF且长度与控件一致()
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 editor.SetText("第一行\n第二行\n\n末行");
                 Assert.Equal("第一行\n第二行\n\n末行", editor.GetText());
@@ -115,7 +134,7 @@ namespace SuixinNotepad.Tests
         [Fact]
         public void CRLF文本写入后同样按单字符换行处理()
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 editor.SetText("a\r\nb");
                 Assert.Equal("a\nb", editor.GetText());
@@ -126,7 +145,7 @@ namespace SuixinNotepad.Tests
         [Fact]
         public void 光标行列按逻辑行计算()
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 editor.SetText("abc\nde\nfghij");
                 editor.Select(9, 0);
@@ -143,7 +162,7 @@ namespace SuixinNotepad.Tests
         [Fact]
         public void 从右往左选中时光标在选区开头()
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 editor.SetText("abc\nde\nfghij");
                 // EM_SETSEL：锚点在第 3 行第 3 列，光标停在第 2 行第 1 列
@@ -162,7 +181,7 @@ namespace SuixinNotepad.Tests
         [Fact]
         public void 自动换行时行列仍按逻辑行计算()
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 editor.WrapLines = true;
                 string longLine = new string('x', 2000);
@@ -184,7 +203,7 @@ namespace SuixinNotepad.Tests
         [InlineData(100, 500)]
         public void 编辑区能容纳更多行后文末仍位于视口底部(int tallerHeight, int initialZoom)
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 Form form = Assert.IsType<Form>(editor.Parent);
                 form.ClientSize = new Size(640, 100);
@@ -223,7 +242,7 @@ namespace SuixinNotepad.Tests
         [InlineData(400)]
         public void 末行被遮住时输入法查询光标位置只滚到末行完整可见(int hiddenPixels)
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 Form form = Assert.IsType<Form>(editor.Parent);
                 form.ClientSize = new Size(640, 415);
@@ -257,7 +276,7 @@ namespace SuixinNotepad.Tests
         [Fact]
         public void 定位匹配时保留上下文且已可见时不滚动()
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 Form form = Assert.IsType<Form>(editor.Parent);
                 form.ClientSize = new Size(640, 415);
@@ -298,7 +317,7 @@ namespace SuixinNotepad.Tests
         [Fact]
         public void 垂直制表符和替换字符原样保存()
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 const string text = "a\vb\uFFFDc\td\n\u00A0e";
                 Assert.True(NoteEditor.CanHold(text));
@@ -313,9 +332,11 @@ namespace SuixinNotepad.Tests
         [InlineData("\u2028")]
         [InlineData("\u2029")]
         [InlineData("\uFFFC")]
+        [InlineData("\uFDD0")]
+        [InlineData("\uFDEF")]
         public void 编辑器会改写的字符能被识别(string special)
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 string text = "a" + special + "b";
                 Assert.False(NoteEditor.CanHold(text));
@@ -328,7 +349,7 @@ namespace SuixinNotepad.Tests
         [Fact]
         public void 内嵌空字符不能原样保存但可显示后续正文()
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 const string text = "开头\0结尾";
                 Assert.False(NoteEditor.CanHold(text));
@@ -341,7 +362,7 @@ namespace SuixinNotepad.Tests
         [Fact]
         public void 支持多级撤销与重做()
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 editor.SetText("");
                 editor.ReplaceSelection("一");
@@ -359,7 +380,7 @@ namespace SuixinNotepad.Tests
         [Fact]
         public void 整体替换可以撤销()
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 editor.SetText("原文");
                 editor.ReplaceAllUndoable("新内容\n两行");
@@ -372,11 +393,81 @@ namespace SuixinNotepad.Tests
         [Fact]
         public void 以RTF开头的内容按纯文本保存()
         {
-            OnSta(editor =>
+            OnEveryStyle(editor =>
             {
                 const string rtf = @"{\rtf1\ansi hello}";
                 editor.SetText(rtf);
                 Assert.Equal(rtf, editor.GetText());
+            });
+        }
+
+        [Fact]
+        public void 切换风格后正文选区和修改标记不变()
+        {
+            OnSta(editor =>
+            {
+                const string text = "{\\rtf1 第一行}\n\n  中文 abc\t末行\n";
+                editor.SetText(text);
+                editor.Select(14, 3);
+                foreach (UiStyle style in new[] { UiStyle.Letter, UiStyle.PlainPaper, UiStyle.Native, UiStyle.Letter })
+                {
+                    editor.Modified = style == UiStyle.Letter;
+                    editor.ApplyLook(LookOf(style));
+                    Assert.Equal(text, editor.GetText());
+                    Assert.Equal(14, editor.SelectionStart);
+                    Assert.Equal(3, editor.SelectionLength);
+                    Assert.Equal(style == UiStyle.Letter, editor.Modified);
+                    editor.SelectAll();
+                    Assert.Equal(text.Length, editor.SelectionLength);
+                    editor.Select(14, 3);
+                }
+            });
+        }
+
+        [Fact]
+        public void 类纸风格载入长文档不会随长度急剧变慢()
+        {
+            OnSta(editor =>
+            {
+                editor.ApplyLook(LookOf(UiStyle.PlainPaper));
+                string text = string.Concat(Enumerable.Repeat("第1234章 2026年12月22日，讨论关于ABC协会会员的12项提议。\n", 10000));
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                editor.SetText(text);
+                Assert.True(watch.ElapsedMilliseconds < 3000, "载入用了 " + watch.ElapsedMilliseconds + " 毫秒");
+                Assert.Equal(text, editor.GetText());
+            });
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData("Consolas")]
+        public void 类纸风格中键入的字母使用当前字体(string? chosen)
+        {
+            OnSta(editor =>
+            {
+                var font = new Font(chosen ?? UiStyle.Letter.FontName!, 13f);
+                editor.ApplyLook(new EditorLook(UiStyle.Letter, font, font));
+                editor.SetText("中文");
+                editor.Select(2, 0);
+                SendMessage(editor.Handle, 0x0102, (IntPtr)'b', (IntPtr)1);
+                Assert.Equal("中文b", editor.GetText());
+                Assert.Equal(font.Name, FontAt(editor, 2));
+            });
+        }
+
+        [Fact]
+        public void 类纸风格的行高固定且编辑后保持()
+        {
+            OnSta(editor =>
+            {
+                editor.ApplyLook(LookOf(UiStyle.Letter));
+                editor.SetText("中文\nabc\n\n中文 abc\n末行");
+                editor.Select(2, 0);
+                editor.ReplaceSelection("\n插入");
+                int[] rows = Enumerable.Range(0, 6).Select(i => editor.GetPositionFromCharIndex(editor.GetFirstCharIndexFromLine(i)).Y).ToArray();
+                int height = rows[1] - rows[0];
+                Assert.True(height > editor.Font.Height * 1.4, "行高 " + height);
+                Assert.All(Enumerable.Range(1, 5), i => Assert.Equal(height, rows[i] - rows[i - 1]));
             });
         }
 

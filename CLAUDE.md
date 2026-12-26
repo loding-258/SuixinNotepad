@@ -4,7 +4,7 @@ Windows 记事本的改进版，需求原文见 `readme.txt`，面向用户的�
 
 ## 技术选型
 
-- C# WinForms，目标框架 .NET Framework 4.8（Windows 10/11 自带，exe 约 220 KB）。用 SDK 风格项目编译，需要 .NET SDK 8+。
+- C# WinForms，目标框架 .NET Framework 4.8（Windows 10/11 自带，exe 约 240 KB）。用 SDK 风格项目编译，需要 .NET SDK 8+。
 - `Directory.Build.props` 是版本号的唯一来源，并统一开启 `Nullable`、`TreatWarningsAsErrors`、`LangVersion latest`。
 - 只依赖框架自带程序集；JSON 用 `DataContractJsonSerializer`（`Core/JsonFile.cs`）。不要引入第三方运行时依赖。
 - 安装包用 Inno Setup 6.7.1（`installer/SuixinNotepad.iss`），由 `build.ps1` 从 nuget.org 下载到 `tools/` 并校验 SHA-256。
@@ -37,16 +37,20 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
   - `SingleInstance` 用互斥体和命名管道将文件路径转交给已运行的窗口。监听线程上的回调不能抛异常。`Program` 取得单实例后立即开始监听。`FileRelay` 在窗口恢复会话后按接收顺序交付路径，关闭窗口后丢弃后续回调。主窗口在另存为等对话框期间暂存请求，恢复可操作后依次打开。退出时取消未完成的管道操作，等监听退出再释放互斥体。
 - `UI/`：
   - `NoteEditor`：继承 RichTextBox，窗口类换成 RICHEDIT50W 纯文本模式。对外文本统一用 `\n` 换行，下标与控件一致；读写文本一律用 `GetText`/`SetText`/`ReplaceSelection`，不要用 `Text` 属性。富文本格式快捷键在 `ProcessCmdKey` 中屏蔽。
+  - `UiStyle` 定义界面风格（`Native` 原生、`PlainPaper` 素纸、`Letter` 信笺）的颜色、字体、行距、页边距和横格线，新增风格只需在这里加一项并放进 `All`。`AppSettings.Style` 存标识，未知标识按原生处理。`MainForm.ApplyStyleColors` 给窗口各部分上色，标题栏颜色用 `DwmSetWindowAttribute`（Windows 10 无效）。`AppSettings.FontChosen` 为真时各风格都用用户所选字体。对话框和编辑区选区保持系统颜色。
+  - `NoteEditor.ApplyLook` 应用 `EditorLook`。RichEdit 的纯文本模式不能设置行距，所以有行距的风格用富文本模式（`richText`），这时复制和剪切改走 `CopyPlainText`，`{\` 开头的正文经 TOM 写入，避免被当作 RTF 解析。换风格时清空后重新写入正文，撤消记录随之清空，选区、缩放和修改标记保留。其余标签页在切换过去时由 `ApplyViewSettings` 更新。
+  - 富文本模式下 `IMF_AUTOFONT` 开启时，不含中文的字体载入耗时随长度的平方增长。`SetText` 要先 `ApplyTextFormat` 再 `ConfigureFonts`，因为换字体会触发 `OnTextChanged` 恢复自动绑定。西文也要用 `AssociateFont` 关联，否则键入的字母变成 Calibri。达到 `SlowFontLength`（262,144）的文档改用 `BulkFont`。
+  - 信笺的横格线由 `DrawRules` 在 `WM_PAINT` 之后按首个可见行推算位置画出，依赖各行高度相同。组字过程中不要调用 `GetPositionFromCharIndex`，它会结束组字，位置用 TOM 取得。
   - `NoteEditor.ConfigureFonts` 在普通笔记中启用双字体关联。所选字体缺少中文字形时关联微软雅黑。一次载入或替换达到 `BulkTextLength`（65,536 个 UTF-16 代码单元）时，先关闭 `IMF_AUTOFONT`，由系统在绘制时补齐缺字，避免中英文频繁交替时逐段绑定字体导致长时间卡顿。编辑、撤销和重做后，`OnTextChanged` 按正文实际长度同步后续输入的字体设置，低于阈值时恢复自动绑定。
   - `NoteEditor` 取文本：全文用 `EM_GETTEXTEX` 的 `GT_RAWTEXT`，范围和光标行列用 TOM（`EM_GETOLEINTERFACE` 取得 ITextDocument，经 `dynamic` 调用）。`GT_DEFAULT` 和 `EM_GETTEXTRANGE` 会把 U+FFFD 换成空格，不能用。光标在选区的活动端，行号是逻辑行，不受自动换行影响。
   - `NoteEditor` 重新排版时（编辑区尺寸、字体、换行或缩放变化），用 `EM_GETSCROLLPOS` 取得实际纵向滚动位置。RichEdit 可能保留旧的视口首行，导致文末贴在顶部并留下大块空白。实际位置超过更新后的底部范围时滚回文末，保留原选区和正文。
   - `NoteEditor` 定位：跳转到某处一律用 `SelectAndReveal`。所在行在原视口中已完整露出时保持视图，否则放在窗口上方三分之一处。是否可见按设置选区之前的视口判断，因为 RichEdit 设置选区时会自行滚动。`RichTextBox.ScrollToCaret` 总把光标行顶到窗口最上方，不要使用。
 - `NoteEditor` 与输入法：RichEdit 收到 `EM_STREAMOUT` 时会强制结束组字，把未选字的拼音写进正文。RichTextBox 的 `SelectionLength`、`SelectedText`、`Text`、`Rtf` 都走 `EM_STREAMOUT`，所以 `SelectionLength` 已改写为 `EM_EXGETSEL`；`SelectedText`、`Text`、`Rtf` 不要使用。定时器（自动保存、状态栏）在组字过程中也会触发，新增的定时操作要用真实输入法确认不会打断组字。微软拼音开始组字时发送 `WM_IME_REQUEST`（`IMR_QUERYCHARPOSITION`）查询光标位置，光标行只要有一个像素没露出，RichEdit 就会把它滚到窗口顶端并越过文末，所以 `WndProc` 先用 `ScrollCaretLineIntoView` 按最小距离滚动，再交给控件回答。
-  - `CanHold` 将 U+0000、U+0007、U+2028、U+2029、U+FFF9–U+FFFC、U+FFFE、U+FFFF 标记为无法原样写入编辑器。显示时将 U+0000 换为 U+FFFD，保留后续正文。垂直制表符和 U+FFFD 能原样保存。粘贴统一走 `PastePlainText`（Ctrl+V、Shift+Insert、`WM_PASTE`、菜单），把 U+2028/U+2029 换成换行。Shift+Enter 插入普通换行。
+  - `CanHold` 将 U+0000、U+0007、U+2028、U+2029、U+FDD0–U+FDEF、U+FFF9–U+FFFC、U+FFFE、U+FFFF 标记为无法原样写入编辑器。显示时将 U+0000 换为 U+FFFD，保留后续正文。垂直制表符和 U+FFFD 能原样保存。粘贴统一走 `PastePlainText`（Ctrl+V、Shift+Insert、`WM_PASTE`、菜单），把 U+2028/U+2029 换成换行。Shift+Enter 插入普通换行。
   - `MainForm.cs`（窗口、菜单、状态栏、快捷键）、`MainForm.Documents.cs`（标签页、载入、自动保存、手动保存与存档、另存为、关闭、会话）、`MainForm.Commands.cs`（编辑、查找、格式、查看、更新命令）。
   - `SearchResultsPanel` 是主窗口底部的“查找全部”结果列表，用虚拟模式的 `ListView` 自绘。结果由 `TextSearch.FindAll` 得出，与 `ReplaceAll` 替换的位置相同，行内摘录由 `TextSearch.Snippet` 截取。`MainForm` 用 `searchOptions` 记住列表的查找条件，切换标签页时立即重新查找，正文变化后由 `searchTimer` 延迟 300 毫秒更新；此时选中列表项会先更新再定位。
   - 状态栏的字符数和选中字数都取控件下标长度（UTF-16，换行算一个字符），两者口径一致。选中字数只能用 `SelectionLength` 取得。
-  - `TabStrip` 自绘标签栏，标签绘制和鼠标命中采用同一可视区域。`MainForm` 在激活成功后设置 `SelectedIndex`。关闭需要鼠标在同一标签上按下和松开，拖动标签时按相邻标签的中心位置换位。失去鼠标捕获或增删标签时清除按键状态。界面尺寸统一用 `Dpi.Scale` 换算。
+  - `TabStrip` 自绘标签栏，颜色取自 `UiStyle`，标签绘制和鼠标命中采用同一可视区域。`MainForm` 在激活成功后设置 `SelectedIndex`。关闭需要鼠标在同一标签上按下和松开，拖动标签时按相邻标签的中心位置换位。失去鼠标捕获或增删标签时清除按键状态。界面尺寸统一用 `Dpi.Scale` 换算。
   - `TextPrinter` 用打印页面的绘图对象测量空格和正文。正文区域容纳不了任何文字时提示调整页边距或字号。
   - 对话框继承 `DialogBase`。可调整大小的列表对话框（`HistoryDialog` 存档历史、`TabHistoryDialog` 标签页历史）直接继承 `Form`。
   - `FindReplaceDialog` 首次打开时按实际尺寸在主窗口上居中，并限制在所在屏幕的工作区内。同一次运行中再次打开保留对话框位置，焦点在查找窗口时 F3 和 Shift+F3 使用当前输入的查找词。

@@ -1,0 +1,150 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+
+namespace SuixinNotepad.UI
+{
+    /// <summary>界面风格：窗口各部分的颜色，以及编辑区的字体、行距、页边距和横格线。</summary>
+    internal sealed class UiStyle
+    {
+        private UiStyle(string id, string name)
+        {
+            Id = id;
+            Name = name;
+        }
+
+        /// <summary>写入设置文件的标识。</summary>
+        public string Id { get; }
+
+        /// <summary>菜单中显示的名称。</summary>
+        public string Name { get; }
+
+        /// <summary>标签栏、状态栏和结果列表标题的底色。</summary>
+        public Color Chrome { get; private set; }
+
+        public Color Menu { get; private set; }
+        public Color DropDown { get; private set; }
+        public Color Paper { get; private set; }
+        public Color Ink { get; private set; }
+
+        /// <summary>标签文字的颜色。</summary>
+        public Color TabInk { get; private set; }
+
+        /// <summary>未选中的标签、行号等次要文字。</summary>
+        public Color FaintInk { get; private set; }
+
+        /// <summary>标签栏上的关闭和新建图标。</summary>
+        public Color Glyph { get; private set; }
+
+        public Color Border { get; private set; }
+        public Color TabHover { get; private set; }
+        public Color MenuHover { get; private set; }
+        public Color MenuHoverBorder { get; private set; }
+        public Color MatchBack { get; private set; }
+
+        /// <summary>结果列表中选中行的底色和文字颜色。</summary>
+        public Color Selection { get; private set; }
+        public Color SelectionInk { get; private set; }
+
+        /// <summary>选中标签的下划线颜色。为空时用填色的卡片表示选中。</summary>
+        public Color TabUnderline { get; private set; }
+
+        /// <summary>标题栏底色。为空时用系统颜色。</summary>
+        public Color Caption { get; private set; }
+
+        /// <summary>编辑区的横格线颜色。为空时不画。</summary>
+        public Color Rule { get; private set; }
+
+        /// <summary>用户没有另选字体时使用的字体。为 null 时用设置中的字体。</summary>
+        public string? FontName { get; private set; }
+        public float FontSize { get; private set; }
+
+        /// <summary>行高相对字号的倍数。为 0 时用字体自身的行高，编辑器保持纯文本模式。</summary>
+        public float LineSpacing { get; private set; }
+
+        /// <summary>正文左右和上方的留白（逻辑像素）。</summary>
+        public int SideMargin { get; private set; }
+        public int TopMargin { get; private set; }
+
+        public static readonly UiStyle Native = new UiStyle("Native", "原生")
+        {
+            Chrome = Color.FromArgb(243, 243, 243),
+            Menu = Color.White,
+            DropDown = Color.White,
+            Paper = SystemColors.Window,
+            Ink = SystemColors.WindowText,
+            TabInk = Color.FromArgb(32, 32, 32),
+            FaintInk = Color.FromArgb(32, 32, 32),
+            Glyph = Color.FromArgb(70, 70, 70),
+            Border = Color.FromArgb(220, 220, 220),
+            TabHover = Color.FromArgb(232, 232, 232),
+            MenuHover = Color.FromArgb(229, 241, 251),
+            MenuHoverBorder = Color.FromArgb(204, 228, 247),
+            MatchBack = Color.FromArgb(255, 226, 130),
+            Selection = SystemColors.Highlight,
+            SelectionInk = SystemColors.HighlightText,
+            SideMargin = 6,
+        };
+
+        public static readonly UiStyle PlainPaper = new UiStyle("PlainPaper", "素纸")
+        {
+            Chrome = Color.FromArgb(250, 246, 238),
+            Menu = Color.FromArgb(250, 246, 238),
+            DropDown = Color.FromArgb(253, 250, 244),
+            Paper = Color.FromArgb(250, 246, 238),
+            Ink = Color.FromArgb(56, 49, 42),
+            TabInk = Color.FromArgb(56, 49, 42),
+            FaintInk = Color.FromArgb(120, 108, 94),
+            Glyph = Color.FromArgb(120, 108, 94),
+            Border = Color.FromArgb(232, 223, 208),
+            TabHover = Color.FromArgb(243, 236, 224),
+            MenuHover = Color.FromArgb(243, 234, 219),
+            MenuHoverBorder = Color.FromArgb(226, 212, 190),
+            MatchBack = Color.FromArgb(244, 214, 160),
+            Selection = Color.FromArgb(240, 217, 200),
+            SelectionInk = Color.FromArgb(56, 49, 42),
+            TabUnderline = Color.FromArgb(177, 69, 47),
+            Caption = Color.FromArgb(250, 246, 238),
+            FontName = "等线",
+            FontSize = 12f,
+            LineSpacing = 1.75f,
+            SideMargin = 44,
+            TopMargin = 14,
+        };
+
+        public static readonly UiStyle Letter = new UiStyle("Letter", "信笺")
+        {
+            Chrome = Color.FromArgb(244, 239, 227),
+            Menu = Color.FromArgb(244, 239, 227),
+            DropDown = Color.FromArgb(253, 250, 242),
+            Paper = Color.FromArgb(253, 250, 242),
+            Ink = Color.FromArgb(47, 54, 64),
+            TabInk = Color.FromArgb(47, 54, 64),
+            FaintInk = Color.FromArgb(102, 106, 108),
+            Glyph = Color.FromArgb(102, 106, 108),
+            Border = Color.FromArgb(221, 213, 195),
+            TabHover = Color.FromArgb(236, 229, 213),
+            MenuHover = Color.FromArgb(226, 232, 234),
+            MenuHoverBorder = Color.FromArgb(198, 210, 218),
+            MatchBack = Color.FromArgb(244, 220, 160),
+            Selection = Color.FromArgb(207, 220, 232),
+            SelectionInk = Color.FromArgb(47, 54, 64),
+            Caption = Color.FromArgb(244, 239, 227),
+            Rule = Color.FromArgb(217, 223, 226),
+            FontName = "楷体",
+            FontSize = 13.5f,
+            LineSpacing = 1.7f,
+            SideMargin = 40,
+            TopMargin = 8,
+        };
+
+        public static readonly IReadOnlyList<UiStyle> All = new[] { Native, PlainPaper, Letter };
+
+        /// <summary>按标识查找。设置来自其他版本、没有这种风格时用原生风格。</summary>
+        public static UiStyle Find(string id)
+        {
+            foreach (UiStyle style in All) if (style.Id == id) return style;
+            return Native;
+        }
+    }
+}

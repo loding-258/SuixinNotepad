@@ -383,16 +383,16 @@ namespace SuixinNotepad.UI
             // 用最终尺寸和缩放载入，避免重复排版，或把整篇排版推迟到第一次输入时。
             var editor = new NoteEditor
             {
-                Bounds = editorHost.ClientRectangle,
+                Bounds = editorHost.DisplayRectangle,
                 Dock = DockStyle.Fill,
                 Visible = false,
-                Font = editorFont,
                 WrapLines = settings.WordWrap,
                 ContextMenuStrip = editorMenu,
             };
             editorHost.Controls.Add(editor);
             editor.CreateControl();
             IntPtr unused = editor.Handle;
+            editor.ApplyLook(look);
             if (settings.ZoomPercent != 100) editor.ZoomPercent = settings.ZoomPercent;
 
             if (content != null)
@@ -442,7 +442,15 @@ namespace SuixinNotepad.UI
 
         private void ApplyViewSettings(NoteEditor editor)
         {
-            if (!editor.Font.Equals(editorFont)) editor.Font = editorFont;
+            suppressTextEvents = true;
+            try
+            {
+                editor.ApplyLook(look);
+            }
+            finally
+            {
+                suppressTextEvents = false;
+            }
             if (editor.WrapLines != settings.WordWrap) editor.WrapLines = settings.WordWrap;
             if (editor.ZoomPercent != settings.ZoomPercent) editor.ZoomPercent = settings.ZoomPercent;
         }
@@ -1159,7 +1167,7 @@ namespace SuixinNotepad.UI
         {
             if (doc == null) return;
             BackupEntry? entry;
-            using (var dialog = new HistoryDialog(backups, doc.Path, doc.EncodingForced ? doc.Encoding : null, doc.Title, editorFont))
+            using (var dialog = new HistoryDialog(backups, doc.Path, doc.EncodingForced ? doc.Encoding : null, doc.Title, look.Font))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 entry = dialog.Selected;

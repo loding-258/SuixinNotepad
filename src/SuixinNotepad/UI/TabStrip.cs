@@ -46,11 +46,6 @@ namespace SuixinNotepad.UI
             public bool Error { get; set; }
         }
 
-        private static readonly Color BarColor = Color.FromArgb(243, 243, 243);
-        private static readonly Color SelectedColor = Color.White;
-        private static readonly Color HoverColor = Color.FromArgb(232, 232, 232);
-        private static readonly Color BorderColor = Color.FromArgb(220, 220, 220);
-        private static readonly Color TextColor = Color.FromArgb(32, 32, 32);
         private static readonly Color ErrorColor = Color.FromArgb(196, 43, 28);
 
         private readonly List<Tab> tabs = new List<Tab>();
@@ -71,13 +66,14 @@ namespace SuixinNotepad.UI
         private Tab? closePressed;
         private MouseButtons closeButton;
         private string currentToolTip = "";
+        private UiStyle style = UiStyle.Native;
 
         public TabStrip()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                      ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
             SetStyle(ControlStyles.Selectable, false);
-            BackColor = BarColor;
+            BackColor = style.Chrome;
             Height = Dpi.Scale(34);
         }
 
@@ -86,6 +82,17 @@ namespace SuixinNotepad.UI
         public event EventHandler? NewTabRequested;
         public event EventHandler<TabMovedEventArgs>? TabMoved;
         public event EventHandler<TabIndexEventArgs>? TabRightClicked;
+
+        public UiStyle Style
+        {
+            get => style;
+            set
+            {
+                style = value;
+                BackColor = value.Chrome;
+                Invalidate();
+            }
+        }
 
         public int Count => tabs.Count;
 
@@ -229,10 +236,10 @@ namespace SuixinNotepad.UI
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            g.Clear(BarColor);
+            g.Clear(style.Chrome);
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
-            using (var border = new Pen(BorderColor))
+            using (var border = new Pen(style.Border))
             {
                 g.SmoothingMode = SmoothingMode.None;
                 g.DrawLine(border, 0, Height - 1, Width, Height - 1);
@@ -257,11 +264,17 @@ namespace SuixinNotepad.UI
             bool selected = i == selectedIndex;
             bool hover = i == hoverIndex;
 
-            if (selected || hover)
+            if (selected && !style.TabUnderline.IsEmpty)
+            {
+                int thickness = Dpi.Scale(2);
+                using (var line = new SolidBrush(style.TabUnderline))
+                    g.FillRectangle(line, r.X + Dpi.Scale(12), r.Bottom - thickness, r.Width - Dpi.Scale(24), thickness);
+            }
+            else if (selected || hover)
             {
                 int radius = Dpi.Scale(6);
                 using (GraphicsPath path = TopRoundedRect(new Rectangle(r.X + 1, r.Y, r.Width - 2, r.Height + 1), radius))
-                using (var fill = new SolidBrush(selected ? SelectedColor : HoverColor))
+                using (var fill = new SolidBrush(selected ? style.Paper : style.TabHover))
                 {
                     g.FillPath(fill, path);
                     if (selected) g.DrawPath(border, path);
@@ -276,7 +289,7 @@ namespace SuixinNotepad.UI
 
             Rectangle close = CloseRect(r);
             var textRect = new Rectangle(r.X + Dpi.Scale(12), r.Y, close.Left - r.X - Dpi.Scale(14), r.Height);
-            Color color = tabs[i].Error ? ErrorColor : TextColor;
+            Color color = tabs[i].Error ? ErrorColor : selected ? style.TabInk : style.FaintInk;
             TextRenderer.DrawText(g, tabs[i].Text, Font, textRect, color,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis |
                 TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PreserveGraphicsClipping);
@@ -285,11 +298,11 @@ namespace SuixinNotepad.UI
             {
                 if (hover && hoverClose)
                 {
-                    using (var b = new SolidBrush(Color.FromArgb(220, 220, 220)))
+                    using (var b = new SolidBrush(style.Border))
                         g.FillEllipse(b, close);
                 }
                 int pad = Dpi.Scale(6);
-                using (var pen = new Pen(Color.FromArgb(80, 80, 80), Math.Max(1f, Dpi.Scale(1) * 1.2f)))
+                using (var pen = new Pen(style.Glyph, Math.Max(1f, Dpi.Scale(1) * 1.2f)))
                 {
                     g.DrawLine(pen, close.Left + pad, close.Top + pad, close.Right - pad, close.Bottom - pad);
                     g.DrawLine(pen, close.Right - pad, close.Top + pad, close.Left + pad, close.Bottom - pad);
@@ -302,13 +315,13 @@ namespace SuixinNotepad.UI
             if (hoverPlus)
             {
                 using (GraphicsPath path = RoundedRect(plusRect, Dpi.Scale(5)))
-                using (var b = new SolidBrush(HoverColor))
+                using (var b = new SolidBrush(style.TabHover))
                     g.FillPath(b, path);
             }
             int cx = plusRect.Left + plusRect.Width / 2;
             int cy = plusRect.Top + plusRect.Height / 2;
             int arm = Dpi.Scale(6);
-            using (var pen = new Pen(Color.FromArgb(60, 60, 60), Math.Max(1f, Dpi.Scale(1) * 1.3f)))
+            using (var pen = new Pen(style.Glyph, Math.Max(1f, Dpi.Scale(1) * 1.3f)))
             {
                 g.DrawLine(pen, cx - arm, cy, cx + arm, cy);
                 g.DrawLine(pen, cx, cy - arm, cx, cy + arm);

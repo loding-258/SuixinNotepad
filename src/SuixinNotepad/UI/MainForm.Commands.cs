@@ -267,7 +267,7 @@ namespace SuixinNotepad.UI
         {
             using (var dialog = new FontDialog
             {
-                Font = editorFont,
+                Font = look.Font,
                 ShowEffects = false,
                 FontMustExist = true,
                 AllowVerticalFonts = false,
@@ -275,20 +275,63 @@ namespace SuixinNotepad.UI
             })
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
-                Font old = editorFont;
-                editorFont = new Font(dialog.Font.FontFamily, dialog.Font.SizeInPoints, dialog.Font.Style, GraphicsUnit.Point);
-                settings.FontName = editorFont.Name;
-                settings.FontSize = editorFont.SizeInPoints;
-                settings.FontStyle = (int)editorFont.Style;
-                foreach (NoteDocument doc in docs)
-                {
-                    if (doc.Editor == null) continue;
-                    doc.Editor.Font = editorFont;
-                    doc.Editor.ZoomPercent = settings.ZoomPercent;
-                }
-                old.Dispose();
+                Font chosen = dialog.Font;
+                // 没有改动时不记录，否则类纸风格自带的字体会变成所有风格的字体
+                if (chosen.Name == look.Font.Name && chosen.SizeInPoints == look.Font.SizeInPoints && chosen.Style == look.Font.Style) return;
+                settings.FontName = chosen.Name;
+                settings.FontSize = chosen.SizeInPoints;
+                settings.FontStyle = (int)chosen.Style;
+                settings.FontChosen = true;
+                ReplaceLook();
                 SaveSettings();
             }
+        }
+
+        private void ChangeStyle(UiStyle choice)
+        {
+            if (choice == style) return;
+            style = choice;
+            settings.Style = choice.Id;
+            ApplyStyleColors();
+            ReplaceLook();
+            SaveSettings();
+        }
+
+        /// <summary>重建编辑器外观并用于当前标签页，其余标签页在切换过去时更新。</summary>
+        private void ReplaceLook()
+        {
+            look = CreateLook();
+            if (Editor != null) ApplyViewSettings(Editor);
+            UpdateStatus();
+        }
+
+        /// <summary>用户选过字体时各风格都用所选字体，否则用风格自带的字体。</summary>
+        private EditorLook CreateLook()
+        {
+            Font font = CreateEditorFont(settings);
+            Font bulkFont = font;
+            if (!settings.FontChosen && style.FontName != null) font = new Font(style.FontName, style.FontSize);
+            return new EditorLook(style, font, bulkFont);
+        }
+
+        private void ApplyStyleColors()
+        {
+            var renderer = new StyleRenderer(style);
+            menu.Renderer = status.Renderer = renderer;
+            menu.BackColor = style.Menu;
+            status.BackColor = searchSplitter.BackColor = BackColor = style.Chrome;
+            foreach (ContextMenuStrip popup in new[] { editorMenu, tabMenu })
+            {
+                if (style == UiStyle.Native) popup.RenderMode = ToolStripRenderMode.ManagerRenderMode;
+                else popup.Renderer = renderer;
+            }
+            editorHost.BackColor = style.Paper;
+            editorHost.Padding = new Padding(0, Dpi.Scale(style.TopMargin), 0, 0);
+            tabStrip.Style = style;
+            searchResults.ApplyStyle(style);
+            for (int i = 0; i < UiStyle.All.Count; i++)
+                ((ToolStripMenuItem)styleMenu.DropDownItems[i]).Checked = UiStyle.All[i] == style;
+            if (IsHandleCreated) ApplyCaptionColor();
         }
 
         private void ChangeZoom(int delta) => SetZoom(settings.ZoomPercent + delta);
@@ -408,7 +451,7 @@ namespace SuixinNotepad.UI
         private void Print()
         {
             if (active?.Editor == null) return;
-            printer.Print(this, active.Editor.GetText(), editorFont, active.Title);
+            printer.Print(this, active.Editor.GetText(), look.Font, active.Title);
         }
 
         private void OpenContainingFolder(NoteDocument? doc)

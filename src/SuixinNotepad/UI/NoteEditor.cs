@@ -1,11 +1,27 @@
 using System;
 using System.ComponentModel;
 using System.Drawing;
+using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace SuixinNotepad.UI
 {
+    /// <summary>编辑器的外观。bulkFont 用于很长的文档，见 NoteEditor.SlowFontLength。</summary>
+    internal sealed class EditorLook
+    {
+        public EditorLook(UiStyle style, Font font, Font bulkFont)
+        {
+            Style = style;
+            Font = font;
+            BulkFont = bulkFont;
+        }
+
+        public UiStyle Style { get; }
+        public Font Font { get; }
+        public Font BulkFont { get; }
+    }
+
     /// <summary>
     /// 纯文本编辑器：使用 RichEdit 5.0（msftedit.dll，与 Win11 记事本相同）的纯文本模式，
     /// 支持多级撤销，粘贴时只取纯文本。
@@ -16,6 +32,8 @@ namespace SuixinNotepad.UI
     /// 少数字符写入控件后会被改掉（见 CanHold），含有这些字符的文件不能在编辑器中原样保存。
     /// 注意：不要在句柄创建后修改 WordWrap、ScrollBars 等会触发句柄重建的属性，
     /// 重建会丢失纯文本模式与撤销记录。自动换行请用 WrapLines。
+    /// RichEdit 的纯文本模式不允许设置行距，需要行距的风格改用富文本模式（见 ApplyLook）。
+    /// 这时插入、粘贴、复制和剪切仍只处理纯文本，格式只来自当前外观。
     /// </summary>
     internal sealed class NoteEditor : RichTextBox
     {
@@ -28,6 +46,12 @@ namespace SuixinNotepad.UI
         /// <summary>一次写入达到此长度时，避免 RichEdit 逐段绑定字体。长度与选区一样按 UTF-16 计。</summary>
         private const int BulkTextLength = 64 * 1024;
 
+        /// <summary>
+        /// 含中文字形的字体排版较慢（30 万字约 0.7 秒，Consolas 约 0.01 秒）。
+        /// 风格自带字体时，达到此长度的文档改用设置中的字体。
+        /// </summary>
+        private const int SlowFontLength = 256 * 1024;
+
         /// <summary>需要关联中文字体的字符集：GB2312、Big5。</summary>
         private static readonly byte[] CjkCharsets = { 134, 136 };
 
@@ -35,11 +59,15 @@ namespace SuixinNotepad.UI
         /// 无法原样写入 RichEdit 的字符。内嵌 NUL 在传给控件前换成 U+FFFD，
         /// 防止控件把它当作字符串末尾；其余字符由 RichEdit 改写。
         /// </summary>
-        private static readonly char[] Unsupported = { '\0', '\u0007', '\u2028', '\u2029', '\uFFF9', '\uFFFA', '\uFFFB', '\uFFFC', '\uFFFE', '\uFFFF' };
+        private static readonly char[] Unsupported =
+            new[] { '\0', '\u0007', '\u2028', '\u2029', '\uFFF9', '\uFFFA', '\uFFFB', '\uFFFC', '\uFFFE', '\uFFFF' }
+                .Concat(Enumerable.Range(0xFDD0, 32).Select(code => (char)code)).ToArray();
 
         private bool wrapLines = true;
         private bool clampScrollOnPaint;
         private bool systemFontFallback;
+        private bool richText;
+        private EditorLook? look;
 
         /// <summary>RichEdit 的 TOM 文档对象（ITextDocument），通过 IDispatch 调用。句柄存在期间有效。</summary>
         private object? tomDocument;
@@ -110,11 +138,7 @@ namespace SuixinNotepad.UI
         {
             base.OnHandleCreated(e);
 
-            SendMessage(Handle, EM_SETTEXTMODE, (IntPtr)(TM_PLAINTEXT | TM_MULTILEVELUNDO | TM_MULTICODEPAGE), IntPtr.Zero);
-            int mode = (int)SendMessage(Handle, EM_GETTEXTMODE, IntPtr.Zero, IntPtr.Zero);
-            if ((mode & TM_PLAINTEXT) == 0 || (mode & TM_MULTILEVELUNDO) == 0)
-                throw new InvalidOperationException("编辑器无法切换到纯文本模式。");
-
+            SetTextMode(rich: false);
             ConfigureFonts(useSystemFallback: false);
 
             SendMessage(Handle, EM_GETOLEINTERFACE, IntPtr.Zero, out IntPtr ole);
@@ -128,12 +152,87 @@ namespace SuixinNotepad.UI
                 Marshal.Release(ole);
             }
 
-            SendMessage(Handle, EM_SETUNDOLIMIT, (IntPtr)1000, IntPtr.Zero);
-            int margin = Dpi.Scale(6);
-            SendMessage(Handle, EM_SETMARGINS, (IntPtr)(EC_LEFTMARGIN | EC_RIGHTMARGIN), (IntPtr)(margin | (margin << 16)));
+            SetSideMargin(UiStyle.Native.SideMargin);
             ApplyWrap();
             // 文本模式切换后重新应用字体
             OnFontChanged(EventArgs.Empty);
+        }
+
+        /// <summary>切换纯文本或富文本模式。编辑器中没有文字时才能切换。</summary>
+        private void SetTextMode(bool rich)
+        {
+            int wanted = (rich ? TM_RICHTEXT : TM_PLAINTEXT) | TM_MULTILEVELUNDO;
+            SendMessage(Handle, EM_SETTEXTMODE, (IntPtr)(wanted | TM_MULTICODEPAGE), IntPtr.Zero);
+            int mode = (int)SendMessage(Handle, EM_GETTEXTMODE, IntPtr.Zero, IntPtr.Zero);
+            if ((mode & wanted) != wanted)
+                throw new InvalidOperationException("编辑器无法切换文本模式。");
+            richText = rich;
+            SendMessage(Handle, EM_SETUNDOLIMIT, (IntPtr)1000, IntPtr.Zero);
+        }
+
+        private void SetSideMargin(int logical)
+        {
+            int margin = Dpi.Scale(logical);
+            SendMessage(Handle, EM_SETMARGINS, (IntPtr)(EC_LEFTMARGIN | EC_RIGHTMARGIN), (IntPtr)(margin | (margin << 16)));
+        }
+
+        /// <summary>
+        /// 应用外观，正文和选区不变。只有原生风格下的短文档换字体时保留撤消记录；
+        /// 其余情况重新写入正文，因为撤消会恢复旧的格式，长文档逐段改字体也要十几秒。
+        /// </summary>
+        public void ApplyLook(EditorLook value)
+        {
+            if (look == value) return;
+            look = value;
+            UiStyle style = value.Style;
+            bool rich = style.LineSpacing > 0;
+            if (!rich && !richText && TextLength > 0 && TextLength < BulkTextLength)
+            {
+                if (!Font.Equals(value.Font)) Font = value.Font;
+                return;
+            }
+
+            string text = GetText();
+            int start = SelectionStart;
+            int length = SelectionLength;
+            bool modified = Modified;
+            int zoom = ZoomPercent;
+            ClearText();
+            if (rich != richText) SetTextMode(rich);
+            // 原生风格用控件的默认颜色，只读时底色为灰
+            BackColor = style == UiStyle.Native ? Color.Empty : style.Paper;
+            ForeColor = style == UiStyle.Native ? Color.Empty : style.Ink;
+            SetSideMargin(style.SideMargin);
+            SetText(text);
+            if (ZoomPercent != zoom) ZoomPercent = zoom;
+            Modified = modified;
+            SelectAndReveal(start, length);
+        }
+
+        private void ClearText()
+        {
+            if (TextLength == 0) return;
+            SelectAll();
+            SendMessage(Handle, EM_REPLACESEL, IntPtr.Zero, string.Empty);
+        }
+
+        /// <summary>按当前外观设置字体和行距。只在编辑器为空时调用，之后写入的正文沿用。</summary>
+        private void ApplyTextFormat(int textLength)
+        {
+            if (look == null) return;
+            Font font = textLength >= SlowFontLength ? look.BulkFont : look.Font;
+            if (!Font.Equals(font)) Font = font;
+            if (!richText) return;
+            var format = new PARAFORMAT2
+            {
+                Size = Marshal.SizeOf(typeof(PARAFORMAT2)),
+                Mask = PFM_LINESPACING,
+                LineSpacing = (int)Math.Round(font.SizeInPoints * look.Style.LineSpacing * 20),
+                LineSpacingRule = ExactLineSpacing,
+                Tabs = new int[32],
+            };
+            if (SendMessage(Handle, EM_SETPARAFORMAT, IntPtr.Zero, ref format) == IntPtr.Zero)
+                throw new InvalidOperationException("编辑器无法设置行距。");
         }
 
         protected override void OnHandleDestroyed(EventArgs e)
@@ -169,17 +268,9 @@ namespace SuixinNotepad.UI
             if (IsHandleCreated)
             {
                 CjkFace = HasCjkGlyphs(Font) ? Font.Name : DefaultCjkFace;
-                foreach (byte charset in CjkCharsets)
-                {
-                    var assoc = new CHARFORMAT2
-                    {
-                        cbSize = Marshal.SizeOf(typeof(CHARFORMAT2)),
-                        dwMask = CFM_FACE | CFM_CHARSET,
-                        bCharSet = charset,
-                        szFaceName = CjkFace,
-                    };
-                    SendMessage(Handle, EM_SETCHARFORMAT, (IntPtr)SCF_ASSOCIATEFONT, ref assoc);
-                }
+                foreach (byte charset in CjkCharsets) AssociateFont(charset, CjkFace);
+                // 不关联时，富文本模式下键入的字母和数字会变成 Calibri
+                AssociateFont(ANSI_CHARSET, Font.Name);
 
                 // 双字体模式下设置不含中文的字体只作用于非中文字符，
                 // 所以先用中文字体刷一遍全文，已有中文才会换成新的中文字体
@@ -198,6 +289,18 @@ namespace SuixinNotepad.UI
             }
             base.OnFontChanged(e);
             ClampVerticalScroll();
+        }
+
+        private void AssociateFont(byte charset, string face)
+        {
+            var assoc = new CHARFORMAT2
+            {
+                cbSize = Marshal.SizeOf(typeof(CHARFORMAT2)),
+                dwMask = CFM_FACE | CFM_CHARSET,
+                bCharSet = charset,
+                szFaceName = face,
+            };
+            SendMessage(Handle, EM_SETCHARFORMAT, (IntPtr)SCF_ASSOCIATEFONT, ref assoc);
         }
 
         /// <summary>字体本身是否包含常用汉字字形。</summary>
@@ -250,11 +353,13 @@ namespace SuixinNotepad.UI
         public void SetText(string text)
         {
             string body = ToControl(text);
-            SelectAll();
+            ClearText();
+            ApplyTextFormat(body.Length);
+            // 换字体会触发 OnTextChanged，按空文档恢复自动绑定，所以字体绑定要在它之后设置。
             // 中英文频繁交替时，RichEdit 会反复拆分已有字体区段。大文档统一在绘制时补齐缺字，
             // 让载入的正文和后续输入使用同一种字体。重新载入短文时先恢复自动绑定。
             ConfigureFonts(useSystemFallback: body.Length >= BulkTextLength);
-            SendMessage(Handle, EM_REPLACESEL, IntPtr.Zero, body);
+            InsertText(body, undoable: false);
             SendMessage(Handle, EM_EMPTYUNDOBUFFER, IntPtr.Zero, IntPtr.Zero);
             Select(0, 0);
             Modified = false;
@@ -267,7 +372,31 @@ namespace SuixinNotepad.UI
             string body = ToControl(text);
             if (!systemFontFallback && body.Length >= BulkTextLength)
                 ConfigureFonts(useSystemFallback: true);
-            SendMessage(Handle, EM_REPLACESEL, (IntPtr)1, body);
+            InsertText(body, undoable: true);
+        }
+
+        private void InsertText(string body, bool undoable)
+        {
+            if (!richText || !body.StartsWith("{\\", StringComparison.Ordinal))
+            {
+                SendMessage(Handle, EM_REPLACESEL, (IntPtr)(undoable ? 1 : 0), body);
+                return;
+            }
+
+            // 富文本模式下 EM_REPLACESEL 会把“{\rtf”开头的文字当作格式代码解析，TOM 按原文写入
+            bool readOnly = ReadOnly;
+            if (readOnly) ReadOnly = false;
+            dynamic selection = Tom.Selection;
+            try
+            {
+                selection.Text = body;
+                selection.Collapse(TomEnd);
+            }
+            finally
+            {
+                Marshal.ReleaseComObject(selection);
+                if (readOnly) ReadOnly = true;
+            }
         }
 
         protected override void OnTextChanged(EventArgs e)
@@ -315,7 +444,8 @@ namespace SuixinNotepad.UI
             {
                 var range = new CHARRANGE();
                 SendMessage(Handle, EM_EXGETSEL, IntPtr.Zero, ref range);
-                return range.cpMax - range.cpMin;
+                // 富文本模式下全选会包含控件自带的末尾段落标记，它不属于正文
+                return Math.Min(range.cpMax, TextLength) - range.cpMin;
             }
         }
 
@@ -370,6 +500,18 @@ namespace SuixinNotepad.UI
         private void GetCaretLineBounds(out int top, out int bottom)
         {
             dynamic range = CaretRange();
+            GetRangeBounds(range, out top, out bottom);
+        }
+
+        private void GetLineBounds(int index, out int top, out int bottom)
+        {
+            dynamic range = Tom.Range(index, index);
+            GetRangeBounds(range, out top, out bottom);
+        }
+
+        /// <summary>取空范围所在行的上下边界，并释放 range。</summary>
+        private static void GetRangeBounds(dynamic range, out int top, out int bottom)
+        {
             try
             {
                 range.GetPoint(TomStart | TomClientCoord | TomAllowOffClient | TA_TOP, out int _, out top);
@@ -433,6 +575,24 @@ namespace SuixinNotepad.UI
             ReplaceSelection(text.Replace('\u2028', '\n').Replace('\u2029', '\n'));
         }
 
+        /// <summary>把选中的文字按纯文本放入剪贴板。富文本模式下控件自带的复制会带上字体和颜色。</summary>
+        private void CopyPlainText(bool cut)
+        {
+            int start = SelectionStart;
+            int length = SelectionLength;
+            if (length == 0) return;
+            try
+            {
+                Clipboard.SetText(GetTextRange(start, start + length).Replace("\n", "\r\n"), TextDataFormat.UnicodeText);
+            }
+            catch (ExternalException)
+            {
+                // 剪贴板正被其他程序占用，保留选中的文字，用户可以再按一次
+                return;
+            }
+            if (cut) ReplaceSelection("");
+        }
+
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
         {
             if (base.ProcessCmdKey(ref msg, keyData)) return true;
@@ -442,6 +602,14 @@ namespace SuixinNotepad.UI
                 case Keys.Control | Keys.V:
                 case Keys.Shift | Keys.Insert:
                     PastePlainText();
+                    return true;
+                case Keys.Control | Keys.C when richText:
+                case Keys.Control | Keys.Insert when richText:
+                    CopyPlainText(cut: false);
+                    return true;
+                case Keys.Control | Keys.X when richText:
+                case Keys.Shift | Keys.Delete when richText:
+                    CopyPlainText(cut: true);
                     return true;
                 // Shift+Enter 在 RichEdit 中插入垂直制表符（软换行），纯文本里按普通换行处理
                 case Keys.Shift | Keys.Enter:
@@ -458,10 +626,16 @@ namespace SuixinNotepad.UI
                 PastePlainText();
                 return;
             }
+            if (richText && (m.Msg == WM_COPY || m.Msg == WM_CUT))
+            {
+                CopyPlainText(cut: m.Msg == WM_CUT);
+                return;
+            }
             // 输入法开始组字时查询光标的屏幕位置。光标所在行没有完整露出时，RichEdit 会在回答前
             // 把这一行滚到窗口顶端，看起来像跳到了空白页，所以先把这一行移入视口。
             if (m.Msg == WM_IME_REQUEST && (int)m.WParam == IMR_QUERYCHARPOSITION) ScrollCaretLineIntoView();
             base.WndProc(ref m);
+            if (m.Msg == WM_PAINT && look != null && !look.Style.Rule.IsEmpty) DrawRules(look.Style.Rule);
             if (m.Msg == WM_SIZE)
             {
                 // 最大化时 RichEdit 可能要等到绘制才更新滚动范围。
@@ -480,6 +654,29 @@ namespace SuixinNotepad.UI
                 else ClampVerticalScroll();
                 ZoomChangedByUser?.Invoke(this, EventArgs.Empty);
             }
+        }
+
+        /// <summary>
+        /// 沿每行底边画横格线，一直画到窗口底部。各行高度相同，由第一个可见行推算其余位置。
+        /// 滚动时控件搬移已有画面，线随文字一起移动，重画后仍落在相同位置。
+        /// </summary>
+        private void DrawRules(Color color)
+        {
+            int first = (int)SendMessage(Handle, EM_GETFIRSTVISIBLELINE, IntPtr.Zero, IntPtr.Zero);
+            int index = GetFirstCharIndexFromLine(first);
+            GetLineBounds(index, out int top, out int bottom);
+            int height = bottom - top;
+            if (height <= 0) return;
+
+            int margin = Dpi.Scale(look!.Style.SideMargin);
+            HideCaret(Handle);
+            using (Graphics g = Graphics.FromHwnd(Handle))
+            using (var pen = new Pen(color))
+            {
+                for (int y = bottom - 1; y < ClientSize.Height; y += height)
+                    g.DrawLine(pen, margin, y, ClientSize.Width - margin, y);
+            }
+            ShowCaret(Handle);
         }
 
         /// <summary>
@@ -553,6 +750,8 @@ namespace SuixinNotepad.UI
         private const int WM_PAINT = 0x000F;
         private const int WM_VSCROLL = 0x0115;
         private const int WM_MOUSEWHEEL = 0x020A;
+        private const int WM_CUT = 0x0300;
+        private const int WM_COPY = 0x0301;
         private const int WM_PASTE = 0x0302;
         private const int WM_IME_REQUEST = 0x0288;
         private const int IMR_QUERYCHARPOSITION = 6;
@@ -560,6 +759,7 @@ namespace SuixinNotepad.UI
         private const int TomParagraph = 4;
         private const int TomSelStartActive = 1;
         private const int TomStart = 32;
+        private const int TomEnd = 0;
         private const int TomClientCoord = 256;
         private const int TomAllowOffClient = 512;
         private const int TA_TOP = 0;
@@ -591,12 +791,18 @@ namespace SuixinNotepad.UI
 
         private const int EM_SETCHARFORMAT = WM_USER + 68;
         private const int TM_PLAINTEXT = 1;
+        private const int TM_RICHTEXT = 2;
+        private const int EM_SETPARAFORMAT = WM_USER + 71;
+        private const int PFM_LINESPACING = 0x100;
+        private const byte ExactLineSpacing = 4;
+        private const int EM_GETFIRSTVISIBLELINE = 0x00CE;
         private const int IMF_DUALFONT = 0x80;
         private const int SCF_ALL = 0x0004;
         private const int SCF_ASSOCIATEFONT = 0x0010;
         private const int CFM_SIZE = unchecked((int)0x80000000);
         private const int CFM_CHARSET = 0x08000000;
         private const int CFM_FACE = 0x20000000;
+        private const byte ANSI_CHARSET = 0;
         private const byte DEFAULT_CHARSET = 1;
         private const int GGI_MARK_NONEXISTING_GLYPHS = 1;
         private const int TM_MULTILEVELUNDO = 8;
@@ -635,6 +841,45 @@ namespace SuixinNotepad.UI
 
         [DllImport("user32.dll", CharSet = CharSet.Unicode)]
         private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref CHARFORMAT2 lParam);
+
+        [StructLayout(LayoutKind.Sequential, Pack = 4)]
+        private struct PARAFORMAT2
+        {
+            public int Size;
+            public int Mask;
+            public short Numbering;
+            public short Effects;
+            public int StartIndent;
+            public int RightIndent;
+            public int Offset;
+            public short Alignment;
+            public short TabCount;
+            [MarshalAs(UnmanagedType.ByValArray, SizeConst = 32)]
+            public int[] Tabs;
+            public int SpaceBefore;
+            public int SpaceAfter;
+            public int LineSpacing;
+            public short StyleHandle;
+            public byte LineSpacingRule;
+            public byte OutlineLevel;
+            public short ShadingWeight;
+            public short ShadingStyle;
+            public short NumberingStart;
+            public short NumberingStyle;
+            public short NumberingTab;
+            public short BorderSpace;
+            public short BorderWidth;
+            public short Borders;
+        }
+
+        [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+        private static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, ref PARAFORMAT2 lParam);
+
+        [DllImport("user32.dll")]
+        private static extern bool HideCaret(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowCaret(IntPtr hWnd);
 
         [StructLayout(LayoutKind.Sequential)]
         private struct CHARRANGE

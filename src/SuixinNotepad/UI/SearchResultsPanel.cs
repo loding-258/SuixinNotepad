@@ -13,8 +13,6 @@ namespace SuixinNotepad.UI
     /// </summary>
     internal sealed class SearchResultsPanel : Panel
     {
-        private static readonly Color MatchBack = Color.FromArgb(255, 226, 130);
-
         private const TextFormatFlags CellFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix |
             TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.PreserveGraphicsClipping;
 
@@ -35,6 +33,7 @@ namespace SuixinNotepad.UI
             FlatStyle = FlatStyle.Flat,
             TabStop = false,
         };
+        private readonly Panel header = new Panel { Dock = DockStyle.Top, Height = Dpi.Scale(26) };
         private readonly ResultList list = new ResultList();
         private readonly ColumnHeader lineColumn = new ColumnHeader { Text = "行", TextAlign = HorizontalAlignment.Right };
         private readonly ColumnHeader textColumn = new ColumnHeader { Text = "内容" };
@@ -43,15 +42,15 @@ namespace SuixinNotepad.UI
         private int matchLength;
         private List<SearchMatch> matches = new List<SearchMatch>();
         private bool updating;
+        private UiStyle style = UiStyle.Native;
 
         public SearchResultsPanel()
         {
-            BackColor = Color.White;
             Visible = false;
 
             list.Columns.AddRange(new[] { lineColumn, textColumn });
             list.RetrieveVirtualItem += (s, e) => e.Item = MakeItem(matches[e.ItemIndex]);
-            list.DrawColumnHeader += (s, e) => e.DrawDefault = true;
+            list.DrawColumnHeader += DrawHeader;
             list.DrawSubItem += DrawCell;
             list.SelectedIndexChanged += (s, e) => { if (!updating) Raise(MatchSelected); };
             list.ItemActivate += (s, e) => Raise(MatchActivated);
@@ -59,11 +58,21 @@ namespace SuixinNotepad.UI
             close.FlatAppearance.BorderSize = 0;
             close.Click += (s, e) => CloseRequested?.Invoke(this, EventArgs.Empty);
 
-            var header = new Panel { Dock = DockStyle.Top, Height = Dpi.Scale(26), BackColor = Color.FromArgb(243, 243, 243) };
             header.Controls.Add(summary);
             header.Controls.Add(close);
             Controls.Add(list);
             Controls.Add(header);
+            ApplyStyle(style);
+        }
+
+        public void ApplyStyle(UiStyle style)
+        {
+            this.style = style;
+            BackColor = list.BackColor = style.Paper;
+            list.ForeColor = style.Ink;
+            header.BackColor = style.Chrome;
+            summary.ForeColor = close.ForeColor = style.TabInk;
+            Invalidate(true);
         }
 
         /// <summary>选中了一项（单击或方向键），参数是它在结果中的序号。</summary>
@@ -150,11 +159,24 @@ namespace SuixinNotepad.UI
             textColumn.Width = Math.Max(Dpi.Scale(60), list.ClientSize.Width - lineColumn.Width);
         }
 
+        private void DrawHeader(object? sender, DrawListViewColumnHeaderEventArgs e)
+        {
+            if (style == UiStyle.Native)
+            {
+                e.DrawDefault = true;
+                return;
+            }
+            using (var brush = new SolidBrush(style.Paper)) e.Graphics.FillRectangle(brush, e.Bounds);
+            using (var pen = new Pen(style.Border)) e.Graphics.DrawLine(pen, e.Bounds.Left, e.Bounds.Bottom - 1, e.Bounds.Right, e.Bounds.Bottom - 1);
+            TextRenderer.DrawText(e.Graphics, e.Header.Text, list.Font, Rectangle.Inflate(e.Bounds, -Dpi.Scale(6), 0), style.FaintInk,
+                CellFlags | (e.ColumnIndex == 0 ? TextFormatFlags.Right : TextFormatFlags.Left));
+        }
+
         private void DrawCell(object? sender, DrawListViewSubItemEventArgs e)
         {
             bool selected = e.Item.Selected;
-            Color back = !selected ? list.BackColor : list.Focused ? SystemColors.Highlight : SystemColors.Control;
-            Color fore = selected && list.Focused ? SystemColors.HighlightText : list.ForeColor;
+            Color back = !selected ? list.BackColor : list.Focused ? style.Selection : style == UiStyle.Native ? SystemColors.Control : style.Chrome;
+            Color fore = selected && list.Focused ? style.SelectionInk : list.ForeColor;
             using (var brush = new SolidBrush(back)) e.Graphics.FillRectangle(brush, e.Bounds);
 
             Rectangle bounds = Rectangle.Inflate(e.Bounds, -Dpi.Scale(6), 0);
@@ -166,7 +188,7 @@ namespace SuixinNotepad.UI
 
             var snippet = (SearchSnippet)e.Item.Tag;
             int x = DrawPart(e.Graphics, snippet.Before, bounds, bounds.Left, fore, Color.Empty);
-            x = DrawPart(e.Graphics, snippet.Match, bounds, x, Color.Black, MatchBack);
+            x = DrawPart(e.Graphics, snippet.Match, bounds, x, style.Ink, style.MatchBack);
             DrawPart(e.Graphics, snippet.After, bounds, x, fore, Color.Empty);
         }
 
