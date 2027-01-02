@@ -319,7 +319,7 @@ namespace SuixinNotepad.UI
             var renderer = new StyleRenderer(style);
             menu.Renderer = status.Renderer = renderer;
             menu.BackColor = style.Menu;
-            status.BackColor = searchSplitter.BackColor = BackColor = style.Chrome;
+            status.BackColor = searchSplitter.BackColor = jsonSplitter.BackColor = BackColor = style.Chrome;
             foreach (ContextMenuStrip popup in new[] { editorMenu, tabMenu })
             {
                 if (style == UiStyle.Native) popup.RenderMode = ToolStripRenderMode.ManagerRenderMode;
@@ -330,6 +330,7 @@ namespace SuixinNotepad.UI
             tabStrip.Style = style;
             updateLabel.LinkColor = updateLabel.ActiveLinkColor = updateLabel.VisitedLinkColor = style.Link;
             searchResults.ApplyStyle(style);
+            jsonPanel.ApplyStyle(style);
             for (int i = 0; i < UiStyle.All.Count; i++)
                 ((ToolStripMenuItem)styleMenu.DropDownItems[i]).Checked = UiStyle.All[i] == style;
             if (IsHandleCreated) ApplyCaptionColor();

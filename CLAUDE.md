@@ -4,7 +4,7 @@ Windows 记事本的改进版，需求原文见 `readme.txt`，面向用户的�
 
 ## 技术选型
 
-- C# WinForms，目标框架 .NET Framework 4.8（Windows 10/11 自带，exe 约 240 KB）。用 SDK 风格项目编译，需要 .NET SDK 8+。
+- C# WinForms，目标框架 .NET Framework 4.8（Windows 10/11 自带，exe 约 270 KB）。用 SDK 风格项目编译，需要 .NET SDK 8+。
 - `Directory.Build.props` 是版本号的唯一来源，并统一开启 `Nullable`、`TreatWarningsAsErrors`、`LangVersion latest`。
 - 只依赖框架自带程序集；JSON 用 `DataContractJsonSerializer`（`Core/JsonFile.cs`）。不要引入第三方运行时依赖。
 - 安装包用 Inno Setup 6.7.1（`installer/SuixinNotepad.iss`），由 `build.ps1` 从 nuget.org 下载到 `tools/` 并校验 SHA-256。
@@ -30,6 +30,7 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
   - `BackupStore` 为每个文件建一个存档目录，目录名为“文件名_完整路径 SHA256 前 16 位”，`source.txt` 记录原路径。存档按时间和同一毫秒内的数字编号排序，完整写入后才出现在列表中。`Create` 遇到与最新存档相同的内容返回 false。`Cleanup` 按一年、50 份清理，保留 `keep` 指定的存档。`MoveHistory` 用于另存为和重命名，按原顺序迁移，并保留目录内其他文件。
   - `NoteNaming`：`NoteKind` 表示标签页文件的来历：`Draft`（默认文件夹中的“无标题-时间”临时文件，标签显示首行）、`Named`（默认文件夹中已命名的笔记：自动命名、在默认文件夹中重命名、退出时的恢复文件）、`File`（用户打开或指定位置的文件）。`Draft` 和 `Named` 合称程序管理的笔记（`NoteDocument.Managed`）。`CompletedFirstLine` 判断第一个非空行是否已写完，`ToFileStem` 把它变成可用的文件名（非法字符换下划线、截到 50 字且不拆代理对、避开 CON 等设备名）。
   - `TabHistory` 将最近查看的 500 个文件和用户指定的编码存于 `history.json`。路径经 `FilePath.Normalize`，按不区分大小写的字符串比较。查看时间按秒保存，重新载入时保持同秒条目的已有顺序。查看时间未变时直接更新条目信息。`Move` 用于让记录跟随文件改名。
+  - `JsonText`：JSON 的严格检查（RFC 8259）、结构读取和重新排版。`Parse` 出错时抛带位置的 `JsonSyntaxException`，消息可直接展示。它只保存正文，不为每个值建立对象，`Read` 按范围逐项读出下一级，避免大文件占用大量内存。所有扫描都不用递归。`Rewrite` 只改变空白，并换算光标位置；结果超过 `MaxFileSize` 时抛 `FileTooLargeException`。设置、会话等程序自己的文件仍用 `JsonFile` 读写。
   - `AppSettings` / `SessionState`：设置和会话，存于 `%LOCALAPPDATA%\SuixinNotepad`（经 `Environment.GetFolderPath` 取得，设置 `LOCALAPPDATA` 环境变量不能改变它，手工测试会用到真实数据）。新增字段的默认值写在 `[OnDeserializing]` 方法里，旧文件缺字段时才能拿到正确默认值；会话中的 `Kind` 取代旧版本的 `Untitled`：旧文件只有 `Untitled` 时由它推出 `Kind`，新文件不再写出 `Untitled`。`[OnDeserialized]` 校验字段，null、空字体名、无效字号等抛 `SerializationException`，由 `JsonFile.LoadOrDefault` 按损坏处理（改名留档、用默认内容）。读文件本身出错（被占用、无权限）时 `Program` 提示后退出，不用默认内容覆盖。
   - `UpdateService` 从 HTTPS 或完整文件路径读取 `latest.json`，验证三段版本号、安装包位置和 SHA-256。每次重定向须使用 HTTPS，最多 10 次。清单和安装包读取上限分别为 128 KB 和 64 MB。文件夹清单中的安装包须在同一文件夹。安装包校验通过后才写入，写入成功后按版本文件名清理本程序的旧安装包。`UpdateException` 的消息可直接展示，自动检查失败时安静退出。
   - `AppSettings.DefaultUpdateSource` 指向 GitHub 最新发布的下载目录（`releases/latest/download/`），发布时同时上传安装包和 `latest.json`。`UpdateSource` 供自行架设更新地址时使用，留空时采用 `EffectiveUpdateSource` 的默认地址。早期设置中的 GitHub 地址（含 `FormerUpdateSource`）读入时清空。界面通过 `AutoCheckUpdates` 控制自动检查。
@@ -47,7 +48,9 @@ dotnet test tests\SuixinNotepad.Tests                      # 只跑测试
   - `NoteEditor` 定位：跳转到某处一律用 `SelectAndReveal`。所在行在原视口中已完整露出时保持视图，否则放在窗口上方三分之一处。是否可见按设置选区之前的视口判断，因为 RichEdit 设置选区时会自行滚动。`RichTextBox.ScrollToCaret` 总把光标行顶到窗口最上方，不要使用。
 - `NoteEditor` 与输入法：RichEdit 收到 `EM_STREAMOUT` 时会强制结束组字，把未选字的拼音写进正文。RichTextBox 的 `SelectionLength`、`SelectedText`、`Text`、`Rtf` 都走 `EM_STREAMOUT`，所以 `SelectionLength` 已改写为 `EM_EXGETSEL`；`SelectedText`、`Text`、`Rtf` 不要使用。定时器（自动保存、状态栏）在组字过程中也会触发，新增的定时操作要用真实输入法确认不会打断组字。微软拼音每次按键都会发送 `WM_IME_REQUEST`（`IMR_QUERYCHARPOSITION`）查询组字中某个字符的屏幕位置，由 `AnswerImeCharPosition` 用 TOM 计算并回答，不要转给 RichEdit。所查字符没有完整露出，或拼音折到下一行、新字母还没写入正文时，RichEdit 会先滚动，把光标所在行顶到窗口第一行。回答前用 `ScrollCaretLineIntoView` 按最小距离露出光标所在行。用真实输入法检查时，要覆盖段落中间行尾处拼音折行的情况。
   - `CanHold` 将 U+0000、U+0007、U+2028、U+2029、U+FDD0–U+FDEF、U+FFF9–U+FFFC、U+FFFE、U+FFFF 标记为无法原样写入编辑器。显示时将 U+0000 换为 U+FFFD，保留后续正文。垂直制表符和 U+FFFD 能原样保存。粘贴统一走 `PastePlainText`（Ctrl+V、Shift+Insert、`WM_PASTE`、菜单），把 U+2028/U+2029 换成换行。Shift+Enter 插入普通换行。
-  - `MainForm.cs`（窗口、菜单、状态栏、快捷键）、`MainForm.Documents.cs`（标签页、载入、自动保存、手动保存与存档、另存为、关闭、会话）、`MainForm.Commands.cs`（编辑、查找、格式、查看、更新命令）。
+  - `MainForm.cs`（窗口、菜单、状态栏、快捷键）、`MainForm.Documents.cs`（标签页、载入、自动保存、手动保存与存档、另存为、关闭、会话）、`MainForm.Commands.cs`（编辑、查找、格式、查看、更新命令）、`MainForm.Json.cs`（JSON 结构的显示、更新和定位，格式化与压缩）。
+  - `JsonPanel` 是主窗口右侧的 JSON 结构树，节点在展开时才建立，一级超过 1000 项时按序号分段。`JsonTreeState` 用键名和序号记录展开情况、选中项和滚动位置，正文更新、出错后改正、切换标签页时据此恢复。单击由 `NodeMouseClick` 处理，方向键由 `AfterSelect` 处理，程序设置选中项时不触发定位。
+  - `.json` 文件按 `AppSettings.ShowJsonTree` 显示结构树，其他文件按 `NoteDocument.ShowJsonTree`（只在本次运行中有效）。`jsonDocument` 是结构树所属的标签页，判断结构树是否显示用它，不要用 `Visible`。正文每次变化时 `jsonRevision` 加一，停顿 500 毫秒后在后台检查；与 `jsonShownRevision` 不同时结构树中的位置已经过时，定位要等更新完成。结构树的宽度影响编辑区，`EnsureLoaded` 按激活后的宽度创建编辑器，`ActivateDocument` 在显示编辑器之前调用 `UpdateJsonPanel`。
   - `SearchResultsPanel` 是主窗口底部的“查找全部”结果列表，用虚拟模式的 `ListView` 自绘。结果由 `TextSearch.FindAll` 得出，与 `ReplaceAll` 替换的位置相同，行内摘录由 `TextSearch.Snippet` 截取。`MainForm` 用 `searchOptions` 记住列表的查找条件，切换标签页时立即重新查找，正文变化后由 `searchTimer` 延迟 300 毫秒更新；此时选中列表项会先更新再定位。
   - 状态栏的字符数和选中字数都取控件下标长度（UTF-16，换行算一个字符），两者口径一致。选中字数只能用 `SelectionLength` 取得。
   - 状态栏各项宽度由 `FitStatusCells` 分配，提示格占剩余空间，窗口窄时收起次要项目。改变状态栏项目的宽度或可见性后要调用它。不要用 `Spring`，放不下的项目被移出后不会恢复。

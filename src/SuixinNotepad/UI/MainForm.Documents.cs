@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -21,8 +22,8 @@ namespace SuixinNotepad.UI
     {
         #region 创建与打开
 
-        private const string OpenFilter = "文本文件 (*.txt;*.md;*.markdown;*.log)|*.txt;*.md;*.markdown;*.log|所有文件 (*.*)|*.*";
-        private const string SaveFilter = "文本文档 (*.txt)|*.txt|Markdown 文档 (*.md)|*.md|所有文件 (*.*)|*.*";
+        private const string OpenFilter = "文本文件 (*.txt;*.md;*.markdown;*.log;*.json)|*.txt;*.md;*.markdown;*.log;*.json|所有文件 (*.*)|*.*";
+        private const string SaveFilter = "文本文档 (*.txt)|*.txt|Markdown 文档 (*.md)|*.md|JSON 文件 (*.json)|*.json|所有文件 (*.*)|*.*";
 
         private static bool IsMarkdown(string fileName)
         {
@@ -329,6 +330,8 @@ namespace SuixinNotepad.UI
             }
             active = doc;
             MarkViewed(doc);
+            // 先确定编辑区的宽度再显示编辑器，避免长文档排版两次
+            UpdateJsonPanel();
             editor.Visible = true;
             ApplyViewSettings(editor);
             if (restoreSelection)
@@ -381,9 +384,12 @@ namespace SuixinNotepad.UI
             }
 
             // 用最终尺寸和缩放载入，避免重复排版，或把整篇排版推迟到第一次输入时。
+            // 激活后 JSON 结构可能出现或收起，编辑区的宽度随之变化。
+            Rectangle bounds = editorHost.DisplayRectangle;
+            bounds.Width += (jsonDocument != null ? JsonPanelSpace : 0) - (ShowsJsonTree(doc) ? JsonPanelSpace : 0);
             var editor = new NoteEditor
             {
-                Bounds = editorHost.DisplayRectangle,
+                Bounds = bounds,
                 Dock = DockStyle.Fill,
                 Visible = false,
                 WrapLines = settings.WordWrap,
@@ -404,6 +410,7 @@ namespace SuixinNotepad.UI
 
             editor.TextChanged += (s, e) => OnEditorTextChanged(doc);
             editor.TextChanged += (s, e) => { if (doc == active && searchResults.Visible) RestartTimer(searchTimer); };
+            editor.TextChanged += (s, e) => { if (doc == jsonDocument) OnJsonTextChanged(); };
             editor.SelectionChanged += (s, e) => { if (doc == active) RestartTimer(statusTimer); };
             editor.ZoomChangedByUser += (s, e) =>
             {
@@ -571,7 +578,10 @@ namespace SuixinNotepad.UI
             tab.ToolTip = doc.SaveError == null ? doc.Path : doc.Path + "\r\n保存失败：" + doc.SaveError;
             tab.Error = doc.SaveError != null;
             tabStrip.RefreshTabs();
-            if (doc == active) UpdateWindowTitle();
+            if (doc != active) return;
+            UpdateWindowTitle();
+            // 改名或另存为可能改变扩展名
+            UpdateJsonPanel();
         }
 
         private void UpdateWindowTitle()
@@ -810,15 +820,15 @@ namespace SuixinNotepad.UI
             NoteDocument? doc = active;
             if (doc == null) return;
 
-            // 文件类型默认跟随当前文件：Markdown 文件另存时仍是 Markdown
+            // 文件类型默认跟随当前文件：Markdown、JSON 文件另存时类型不变
             string fileName = doc.IsDraft ? SuggestedFileName(doc) : doc.FileName;
-            bool markdown = IsMarkdown(fileName);
+            int type = IsMarkdown(fileName) ? 2 : IsJson(fileName) ? 3 : 1;
             string target;
             using (var dialog = new SaveFileDialog
             {
                 Filter = SaveFilter,
-                FilterIndex = markdown ? 2 : 1,
-                DefaultExt = markdown ? "md" : "txt",
+                FilterIndex = type,
+                DefaultExt = type == 2 ? "md" : type == 3 ? "json" : "txt",
                 AddExtension = true,
                 OverwritePrompt = true,
                 Title = "另存为",
@@ -1055,7 +1065,11 @@ namespace SuixinNotepad.UI
             if (active != doc) return;
             active = null;
             if (activateNext) ActivateNearest(index);
-            else UpdateWindowTitle();
+            else
+            {
+                UpdateWindowTitle();
+                UpdateJsonPanel();
+            }
         }
 
         /// <summary>

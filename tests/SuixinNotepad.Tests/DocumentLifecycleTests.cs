@@ -1,9 +1,12 @@
 using System;
+using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 using SuixinNotepad.Core;
 using SuixinNotepad.UI;
 using Xunit;
@@ -158,6 +161,92 @@ namespace SuixinNotepad.Tests
             });
         }
 
+        [Fact]
+        public void Json结构随正文更新并在切换标签后恢复展开情况()
+        {
+            WithDocument(NoteKind.File, "普通文本", (form, text, paths) =>
+            {
+                string path = Path.Combine(Path.GetDirectoryName(text.Path)!, "数据.json");
+                File.WriteAllText(path, "{\"a\":{\"b\":[1,2]},\"c\":3}");
+                RunCommand(form, "OpenFiles", (object)new[] { path });
+                NoteDocument doc = ActiveDocument(form);
+                TreeView tree = JsonTree(form);
+                WaitForStructure(form);
+                Assert.Equal(new[] { "a: { 1 项 }", "c: 3" }, Labels(tree.Nodes[0]));
+                tree.Nodes[0].Nodes[0].Expand();
+                tree.SelectedNode = tree.Nodes[0].Nodes[0].Nodes[0];
+
+                // 结构还没有跟上正文时选中一项，更新后定位到新的位置
+                doc.Editor!.Select(0, 0);
+                doc.Editor.ReplaceSelection("\n\n");
+                RunCommand(form, "LocateJsonNode");
+                WaitForStructure(form);
+                Assert.Equal("\"b\"", doc.Editor.GetTextRange(doc.Editor.SelectionStart, doc.Editor.SelectionStart + doc.Editor.SelectionLength));
+
+                RunCommand(form, "RewriteJson", true);
+                Assert.Equal("{\n  \"a\": {\n    \"b\": [\n      1,\n      2\n    ]\n  },\n  \"c\": 3\n}", doc.Editor.GetText());
+                doc.Editor.Undo();
+                Assert.Equal("\n\n{\"a\":{\"b\":[1,2]},\"c\":3}", doc.Editor.GetText());
+
+                // 出错期间不显示结构，改正后恢复原来的展开情况
+                doc.Editor.Select(2, 1);
+                doc.Editor.ReplaceSelection("");
+                WaitForStructure(form);
+                Assert.Empty(tree.Nodes);
+                doc.Editor.Undo();
+                WaitForStructure(form);
+                Assert.True(tree.Nodes[0].Nodes[0].IsExpanded);
+
+                RunCommand(form, "ActivateDocument", text, false);
+                Assert.Empty(tree.Nodes);
+                RunCommand(form, "ActivateDocument", doc, false);
+                WaitForStructure(form);
+                Assert.Equal(new[] { "b: [ 2 项 ]" }, Labels(tree.Nodes[0].Nodes[0]));
+                Assert.Equal("b", tree.SelectedNode.Name);
+            });
+        }
+
+        [Fact]
+        public void Json项数很多时按序号分段()
+        {
+            WithDocument(NoteKind.File, "", (form, text, paths) =>
+            {
+                string path = Path.Combine(Path.GetDirectoryName(text.Path)!, "数组.json");
+                File.WriteAllText(path, "[" + string.Join(",", Enumerable.Range(0, 2500)) + "]");
+                RunCommand(form, "OpenFiles", (object)new[] { path });
+                WaitForStructure(form);
+                TreeNode root = JsonTree(form).Nodes[0];
+                Assert.Equal(new[] { "0 – 999", "1000 – 1999", "2000 – 2499" }, Labels(root));
+                root.Nodes[2].Expand();
+                Assert.Equal(500, root.Nodes[2].Nodes.Count);
+                Assert.Equal("2499: 2499", root.Nodes[2].Nodes[499].Text);
+            });
+        }
+
+        private static TreeView JsonTree(MainForm form)
+        {
+            var panel = (Control)typeof(MainForm).GetField("jsonPanel", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form);
+            TreeView tree = Assert.Single(panel.Controls.OfType<TreeView>());
+            IntPtr unused = tree.Handle;
+            return tree;
+        }
+
+        private static string[] Labels(TreeNode node) =>
+            node.Nodes.Cast<TreeNode>().Select(child => child.Text).ToArray();
+
+        /// <summary>处理窗口消息，直到结构树与正文一致。</summary>
+        private static void WaitForStructure(MainForm form)
+        {
+            int Revision(string name) => (int)typeof(MainForm).GetField(name, BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(form);
+            var watch = Stopwatch.StartNew();
+            while (Revision("jsonShownRevision") != Revision("jsonRevision"))
+            {
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(10), "结构树没有更新。");
+                Application.DoEvents();
+                Thread.Sleep(5);
+            }
+        }
+
         private static void WithDocument(NoteKind kind, string content, Action<MainForm, NoteDocument, AppPaths> test)
         {
             Exception? error = null;
@@ -165,6 +254,9 @@ namespace SuixinNotepad.Tests
             {
                 try
                 {
+                    // 没有 Application.Run 时，DoEvents 结束会卸下自动安装的同步上下文，后台操作就回不到这个线程
+                    WindowsFormsSynchronizationContext.AutoInstall = false;
+                    SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
                     using (var temp = new TempDir())
                     {
                         var paths = new AppPaths(temp.File("data"));

@@ -10,7 +10,7 @@ using SuixinNotepad.Core;
 
 namespace SuixinNotepad.UI
 {
-    /// <summary>主窗口：界面搭建、菜单与快捷键。文档与命令逻辑见其余 partial 文件。</summary>
+    /// <summary>主窗口：界面搭建、菜单与快捷键。文档、命令和 JSON 结构的逻辑见其余 partial 文件。</summary>
     internal sealed partial class MainForm : Form
     {
         public const string AppName = "随心记事本";
@@ -30,6 +30,8 @@ namespace SuixinNotepad.UI
         private readonly Panel editorHost = new Panel { Dock = DockStyle.Fill, AllowDrop = true };
         private readonly SearchResultsPanel searchResults = new SearchResultsPanel { Dock = DockStyle.Bottom, Height = Dpi.Scale(200) };
         private readonly Splitter searchSplitter = new Splitter { Dock = DockStyle.Bottom, Height = Dpi.Scale(5), MinSize = Dpi.Scale(80), MinExtra = Dpi.Scale(80), Visible = false };
+        private readonly JsonPanel jsonPanel = new JsonPanel { Dock = DockStyle.Right, Visible = false };
+        private readonly Splitter jsonSplitter = new Splitter { Dock = DockStyle.Right, Width = Dpi.Scale(5), MinSize = Dpi.Scale(JsonMinWidth), MinExtra = Dpi.Scale(JsonMinWidth), Visible = false };
         private readonly MenuStrip menu = new MenuStrip();
         private readonly StatusStrip status = new StatusStrip { SizingGrip = true, AutoSize = false, LayoutStyle = ToolStripLayoutStyle.HorizontalStackWithOverflow, Height = Dpi.Scale(StatusHeight + 2) };
         private readonly ToolStripStatusLabel messageLabel = new ToolStripStatusLabel { AutoSize = false, Size = Dpi.Scale(1, StatusHeight), TextAlign = ContentAlignment.MiddleLeft };
@@ -43,6 +45,7 @@ namespace SuixinNotepad.UI
         private readonly Timer retryTimer = new Timer { Interval = 10000 };
         private readonly Timer statusTimer = new Timer { Interval = 120 };
         private readonly Timer searchTimer = new Timer { Interval = 300 };
+        private readonly Timer jsonTimer = new Timer { Interval = 500 };
         private readonly Timer messageTimer = new Timer { Interval = 5000 };
         private readonly Timer incomingFilesTimer = new Timer { Interval = 100 };
         private readonly Queue<string[]> incomingFiles = new Queue<string[]>();
@@ -73,6 +76,7 @@ namespace SuixinNotepad.UI
 
         private ToolStripMenuItem wordWrapItem = null!;
         private ToolStripMenuItem statusBarItem = null!;
+        private ToolStripMenuItem jsonTreeItem = null!;
 
         public MainForm(AppPaths paths, AppSettings settings, SessionState session, TabHistory history, string[] startupFiles)
         {
@@ -102,6 +106,8 @@ namespace SuixinNotepad.UI
             tabStrip.Font = Font;
 
             Controls.Add(editorHost);
+            Controls.Add(jsonSplitter);
+            Controls.Add(jsonPanel);
             Controls.Add(searchSplitter);
             Controls.Add(searchResults);
             Controls.Add(tabStrip);
@@ -134,6 +140,16 @@ namespace SuixinNotepad.UI
             };
             searchResults.CloseRequested += (s, e) => CloseSearchResults();
             searchTimer.Tick += (s, e) => RefreshSearchResults();
+            jsonPanel.NodeSelected += (s, e) => LocateJsonNode();
+            jsonPanel.NodeActivated += (s, e) =>
+            {
+                LocateJsonNode();
+                Editor?.Focus();
+            };
+            jsonPanel.ErrorActivated += (s, e) => LocateJsonError();
+            jsonPanel.CloseRequested += (s, e) => ToggleJsonTree();
+            jsonSplitter.SplitterMoved += (s, e) => settings.JsonTreeWidth = jsonPanel.Width;
+            jsonTimer.Tick += (s, e) => ParseJson();
             autosaveTimer.Tick += (s, e) => AutosaveTick();
             retryTimer.Tick += (s, e) => AutosaveTick();
             statusTimer.Tick += (s, e) => { statusTimer.Stop(); UpdateStatus(); };
@@ -270,6 +286,9 @@ namespace SuixinNotepad.UI
             {
                 wordWrapItem,
                 Item("字体(&F)...", (s, e) => ChooseFont()),
+                new ToolStripSeparator(),
+                Item("格式化 JSON(&J)", (s, e) => RewriteJson(indented: true), Keys.Control | Keys.Shift | Keys.J),
+                Item("压缩 JSON(&C)", (s, e) => RewriteJson(indented: false)),
             });
 
             var zoom = new ToolStripMenuItem("缩放(&Z)");
@@ -281,8 +300,10 @@ namespace SuixinNotepad.UI
             });
             statusBarItem = Item("状态栏(&S)", (s, e) => SetStatusBarVisible(!settings.ShowStatusBar));
             statusBarItem.Checked = settings.ShowStatusBar;
+            jsonTreeItem = Item("JSON 结构(&J)", (s, e) => ToggleJsonTree());
             var view = new ToolStripMenuItem("查看(&V)");
-            view.DropDownItems.AddRange(new ToolStripItem[] { zoom, statusBarItem, new ToolStripSeparator(), styleMenu });
+            view.DropDownOpening += (s, e) => jsonTreeItem.Checked = active != null && ShowsJsonTree(active);
+            view.DropDownItems.AddRange(new ToolStripItem[] { zoom, statusBarItem, jsonTreeItem, new ToolStripSeparator(), styleMenu });
             foreach (UiStyle choice in UiStyle.All)
                 styleMenu.DropDownItems.Add(Item(choice.Name, (s, e) => ChangeStyle(choice)));
 
@@ -515,7 +536,9 @@ namespace SuixinNotepad.UI
         protected override void OnResize(EventArgs e)
         {
             base.OnResize(e);
-            if (WindowState != FormWindowState.Minimized) lastVisibleState = WindowState;
+            if (WindowState == FormWindowState.Minimized) return;
+            lastVisibleState = WindowState;
+            if (jsonDocument != null) jsonPanel.Width = JsonPanelWidth;
         }
 
         protected override void OnShown(EventArgs e)
@@ -642,6 +665,7 @@ namespace SuixinNotepad.UI
                 statusTimer.Dispose();
                 messageTimer.Dispose();
                 searchTimer.Dispose();
+                jsonTimer.Dispose();
                 incomingFilesTimer.Dispose();
                 findDialog?.Dispose();
             }

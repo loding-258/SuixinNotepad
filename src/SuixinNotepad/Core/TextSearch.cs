@@ -28,6 +28,19 @@ namespace SuixinNotepad.Core
         public int Line { get; }
     }
 
+    /// <summary>正文中的一段范围。</summary>
+    internal readonly struct TextRange
+    {
+        public TextRange(int start, int length)
+        {
+            Start = start;
+            Length = length;
+        }
+
+        public int Start { get; }
+        public int Length { get; }
+    }
+
     /// <summary>匹配所在行的摘录，分为匹配之前、匹配和匹配之后三段。</summary>
     internal sealed class SearchSnippet
     {

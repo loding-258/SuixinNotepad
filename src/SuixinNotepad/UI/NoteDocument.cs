@@ -75,6 +75,12 @@ namespace SuixinNotepad.UI
         public int PendingSelectionStart { get; set; }
         public int PendingSelectionLength { get; set; }
 
+        /// <summary>在扩展名不是 .json 的标签页中显示 JSON 结构。</summary>
+        public bool ShowJsonTree { get; set; }
+
+        /// <summary>离开标签页时 JSON 结构的展开情况，切换回来时恢复。</summary>
+        public JsonTreeState? JsonTreeState { get; set; }
+
         public string Title { get; private set; }
 
         public bool IsLoaded => Editor != null;

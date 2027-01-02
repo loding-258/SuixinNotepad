@@ -16,6 +16,7 @@
 #define AppExe "SuixinNotepad.exe"
 #define ProgId "SuixinNotepad.txt"
 #define MdProgId "SuixinNotepad.md"
+#define JsonProgId "SuixinNotepad.json"
 ; 与 Core/SingleInstance.cs 中的 MutexName 一致
 #define AppMutexName "SuixinNotepad.Running"
 
@@ -67,7 +68,8 @@ Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; Val
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".log"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".md"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".markdown"; ValueData: ""
-; 文件类型：.txt、.md 右键“打开方式”中出现本程序；默认打开程序只由用户在系统对话框中确认
+Root: HKA; Subkey: "Software\Classes\Applications\{#AppExe}\SupportedTypes"; ValueType: string; ValueName: ".json"; ValueData: ""
+; 文件类型：.txt、.md、.json 右键“打开方式”中出现本程序；默认打开程序只由用户在系统对话框中确认
 Root: HKA; Subkey: "Software\Classes\{#ProgId}"; ValueType: string; ValueData: "文本文档"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\Classes\{#ProgId}\DefaultIcon"; ValueType: string; ValueData: """{app}\{#AppExe}"",0"
 Root: HKA; Subkey: "Software\Classes\{#ProgId}\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
@@ -78,6 +80,10 @@ Root: HKA; Subkey: "Software\Classes\{#MdProgId}\DefaultIcon"; ValueType: string
 Root: HKA; Subkey: "Software\Classes\{#MdProgId}\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
 Root: HKA; Subkey: "Software\Classes\.md\OpenWithProgids"; ValueType: string; ValueName: "{#MdProgId}"; ValueData: ""; Flags: uninsdeletevalue
 Root: HKA; Subkey: "Software\Classes\.markdown\OpenWithProgids"; ValueType: string; ValueName: "{#MdProgId}"; ValueData: ""; Flags: uninsdeletevalue
+Root: HKA; Subkey: "Software\Classes\{#JsonProgId}"; ValueType: string; ValueData: "JSON 文件"; Flags: uninsdeletekey
+Root: HKA; Subkey: "Software\Classes\{#JsonProgId}\DefaultIcon"; ValueType: string; ValueData: """{app}\{#AppExe}"",0"
+Root: HKA; Subkey: "Software\Classes\{#JsonProgId}\shell\open\command"; ValueType: string; ValueData: """{app}\{#AppExe}"" ""%1"""
+Root: HKA; Subkey: "Software\Classes\.json\OpenWithProgids"; ValueType: string; ValueName: "{#JsonProgId}"; ValueData: ""; Flags: uninsdeletevalue
 ; 默认应用功能：本程序出现在“设置 > 应用 > 默认应用”中
 Root: HKA; Subkey: "Software\SuixinNotepad"; Flags: uninsdeletekey
 Root: HKA; Subkey: "Software\SuixinNotepad\Capabilities"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#AppName}"
@@ -86,6 +92,7 @@ Root: HKA; Subkey: "Software\SuixinNotepad\Capabilities\FileAssociations"; Value
 Root: HKA; Subkey: "Software\SuixinNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".log"; ValueData: "{#ProgId}"
 Root: HKA; Subkey: "Software\SuixinNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".md"; ValueData: "{#MdProgId}"
 Root: HKA; Subkey: "Software\SuixinNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".markdown"; ValueData: "{#MdProgId}"
+Root: HKA; Subkey: "Software\SuixinNotepad\Capabilities\FileAssociations"; ValueType: string; ValueName: ".json"; ValueData: "{#JsonProgId}"
 Root: HKA; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "SuixinNotepad"; ValueData: "Software\SuixinNotepad\Capabilities"; Flags: uninsdeletevalue
 
 [Run]

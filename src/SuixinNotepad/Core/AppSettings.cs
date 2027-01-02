@@ -26,6 +26,13 @@ namespace SuixinNotepad.Core
         [DataMember] public string Style { get; set; } = "";
 
         [DataMember] public bool ShowStatusBar { get; set; }
+
+        /// <summary>打开 .json 文件时显示结构。</summary>
+        [DataMember] public bool ShowJsonTree { get; set; }
+
+        /// <summary>JSON 结构的宽度（像素）。为 0 时按屏幕缩放比例使用默认宽度。</summary>
+        [DataMember] public int JsonTreeWidth { get; set; }
+
         [DataMember] public string FontName { get; set; } = "";
         [DataMember] public float FontSize { get; set; }
         [DataMember] public int FontStyle { get; set; }
@@ -72,6 +79,8 @@ namespace SuixinNotepad.Core
                 throw new SerializationException("设置文件中缺少默认保存位置或字体。");
             if (float.IsNaN(FontSize) || FontSize <= 0 || FontSize > MaxFontSize)
                 throw new SerializationException("设置文件中的字号无效：" + FontSize);
+            if (JsonTreeWidth < 0)
+                throw new SerializationException("设置文件中的 JSON 结构宽度无效：" + JsonTreeWidth);
             // 以前的版本没有记录是否选过字体，字体不是默认值就说明选过
             if (FontName != DefaultFontName || FontSize != DefaultFontSize || FontStyle != 0) FontChosen = true;
             // 以前的版本把 GitHub 地址写进了设置文件；清空后跟随程序内置的地址，仓库改名时不必再迁移
@@ -101,6 +110,8 @@ namespace SuixinNotepad.Core
             WordWrap = true;
             Style = "Native";
             ShowStatusBar = true;
+            ShowJsonTree = true;
+            JsonTreeWidth = 0;
             FontName = DefaultFontName;
             FontSize = DefaultFontSize;
             FontStyle = 0;

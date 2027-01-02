@@ -223,11 +223,11 @@ namespace SuixinNotepad.UI
             return new Font(FallbackFontName, FontSize);
         }
 
-        /// <summary>让控件的滚动条跟随深色或浅色。</summary>
-        public void ApplyScrollBars(Control control)
+        /// <summary>让控件的滚动条跟随深色或浅色。lightTheme 是浅色时使用的系统主题，为 null 时用默认主题。</summary>
+        public void ApplyScrollBars(Control control, string? lightTheme = null)
         {
             // 句柄重建后主题会丢失，窗口还没有句柄时由控件自己在建立句柄后再调用
-            if (control.IsHandleCreated) SetWindowTheme(control.Handle, Dark ? "DarkMode_Explorer" : null, null);
+            if (control.IsHandleCreated) SetWindowTheme(control.Handle, Dark ? "DarkMode_Explorer" : lightTheme, null);
         }
 
         [DllImport("uxtheme.dll", CharSet = CharSet.Unicode)]
